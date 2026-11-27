@@ -76,7 +76,9 @@
 	// periodic -runEventLoop call pumps the runloop and standard App-menu
 	// commands work as expected. The Cancel button still works because
 	// the scan polls -cancelPressed inside the same runloop pump.
-	[_loadingPanel setHidesOnDeactivate: NO];
+	// Hide while another app is active, otherwise the floating level keeps
+	// the panel on top of other apps' windows for the whole scan.
+	[_loadingPanel setHidesOnDeactivate: YES];
 	[_loadingPanel setLevel: NSFloatingWindowLevel];
 	[_loadingPanel makeKeyAndOrderFront: nil];
 	[_loadingPanel display];

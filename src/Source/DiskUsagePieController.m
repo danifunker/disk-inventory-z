@@ -30,7 +30,9 @@
     [panel setTitle: NSLocalizedString( @"Disk Usage", @"Pie chart panel title" )];
     [panel setFloatingPanel: YES];
     [panel setBecomesKeyOnlyIfNeeded: YES];
-    [panel setHidesOnDeactivate: NO];
+    // Floating panels sit above *every* app's windows; hide while another
+    // app is active so we only float over our own document window.
+    [panel setHidesOnDeactivate: YES];
     [panel setReleasedWhenClosed: NO];
     [panel setFrameAutosaveName: @"DIXDiskUsagePiePanel"];
     [panel setContentMinSize: NSMakeSize(260, 380)];
