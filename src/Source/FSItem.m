@@ -612,6 +612,12 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 			if ( [self isFolder] )
 			{
 				NSUInteger childCount = [_childs count];
+				if ( _scanIsOpaquePackage )
+				{
+					// The bulk scanner recorded both totals.
+					size = usePhysicalSize ? _scanPhysicalSize : _scanLogicalSize;
+					break;
+				}
 				if ( childCount == 0 && _sizeValue > 0 )
 				{
 					// An opaque package whose total size was pre-stamped by
@@ -636,6 +642,11 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 				//contributes zero (du -sh semantics).
 				if ( _hardlinkDuplicate )
 					size = 0;
+				//the bulk scanner recorded both sizes; asking the file system
+				//again for every file would take long (and fail for files
+				//that are protected or gone by now)
+				else if ( _hasScanInfo )
+					size = usePhysicalSize ? _scanPhysicalSize : _scanLogicalSize;
 				else if ( usePhysicalSize )
 					size = [[[self fileURL] cachedPhysicalSize] unsignedLongLongValue];
 				else
@@ -1564,6 +1575,7 @@ static int BulkScannerThreadCount( NSURL *url )
 	_hasScanInfo = YES;
 	_scanIsFolder = node->kind != DIXNodeFile;
 	_scanIsPackage = node->kind == DIXNodePackage;
+	_scanIsOpaquePackage = _scanIsPackage && node->first == NULL;
 	_scanIsAlias = node->isAlias;
 	_hardlinkDuplicate = node->isHardlinkDuplicate;
 	_scanLogicalSize = atomic_load_explicit( &node->logicalSize, memory_order_relaxed );

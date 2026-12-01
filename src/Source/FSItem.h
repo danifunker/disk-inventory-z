@@ -45,6 +45,7 @@ typedef enum
 	// file system access and has no _fileURL until something asks for it.
 	BOOL _hasScanInfo;
 	BOOL _scanIsFolder, _scanIsPackage, _scanIsAlias;
+	BOOL _scanIsOpaquePackage;	// a package the scanner summed up without creating children
 	NSString *_scanName;
 	UInt64 _scanLogicalSize, _scanPhysicalSize;
 }
