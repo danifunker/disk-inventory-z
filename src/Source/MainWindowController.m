@@ -961,9 +961,27 @@
     FSItem *selectedItem = [doc selectedItem];
 	SEL menuAction = [item action];
 
-	//a move to the trash has to finish before the tree can change again
+	//a move to the trash has to finish before the tree or the zoom can change again
 	if ( [(FileSystemDoc*) [self document] isMovingItemsToTrash]
-		 && ( menuAction == @selector(moveToTrash:) || menuAction == @selector(refresh:) ) )
+		 && ( menuAction == @selector(moveToTrash:)
+			  || menuAction == @selector(refresh:)
+			  || menuAction == @selector(refreshAll:)
+			  || menuAction == @selector(zoomIn:)
+			  || menuAction == @selector(zoomOut:)
+			  || menuAction == @selector(zoomOutTo:)
+			  || menuAction == @selector(showPackageContents:)
+			  || menuAction == @selector(showPhysicalSizes:) ) )
+	{
+		return NO;
+	}
+
+	//these act on one item only, so with several selected it would be a guess which one
+	if ( [[doc selectedItems] count] > 1
+		 && ( menuAction == @selector(openFile:)
+			  || menuAction == @selector(openFileWith:)
+			  || menuAction == @selector(showInFinder:)
+			  || menuAction == @selector(refresh:)
+			  || menuAction == @selector(zoomIn:) ) )
 	{
 		return NO;
 	}
@@ -1363,8 +1381,8 @@
 	[doc moveItemsToTrashInBackground: @[ selectedItem ] completion: ^( NSUInteger movedCount, NSArray *errors ) {
 		if ( movedCount != 0 )
 		{
-			//try to set "parent" as new selection
-			if ( parent != [doc zoomedItem] )
+			//try to set "parent" as new selection, unless the user selected something else during the move
+			if ( parent != [doc zoomedItem] && [doc selectedItem] == nil )
 				[doc setSelectedItem: parent];
 
 			[[self class] poofEffectInView: view inRect: cellRect];

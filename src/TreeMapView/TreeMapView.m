@@ -164,7 +164,15 @@ NSString *TreeMapViewDidRenderNotification = @"TreeMapViewDidRender";
 {
     // a canceled render that no reload followed
     if ( _renderAbandoned && !_renderInProgress )
+    {
         [self reloadData];
+
+        // -reloadData dropped the selection frames; let the controller put
+        // them back, as it does after a background render (not mid-draw)
+        dispatch_async( dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName: TreeMapViewDidRenderNotification object: self];
+        });
+    }
 
     // the old picture stays up until the new one is ready
     if ( _renderInProgress )

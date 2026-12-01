@@ -157,7 +157,7 @@ NSString *CollectFileKindStatisticsCanceledException = @"CollectFileKindStatisti
 - (void) treeWillChange;
 - (NSArray*) itemsToMoveToTrashFrom: (NSArray*) items;
 - (NSArray*) localFlagsForURLs: (NSArray*) urls;
-- (NSUInteger) applyTrashResults: (NSArray*) results forItems: (NSArray*) itemsToMove errors: (NSArray**) errors;
+- (NSUInteger) applyTrashResults: (NSArray*) results forItems: (NSArray*) itemsToMove keepSelection: (BOOL) keepSelection errors: (NSArray**) errors;
 
 - (NSMutableDictionary*) viewOptions;
 
@@ -692,6 +692,10 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
         // freed memory (boom). Posting FSItemsChangedNotification with an
         // empty _rootItem makes TreeMapViewController.itemsChanged rebuild
         // the renderer cache from nothing, so subsequent draws are safe.
+        // scanFinished: above may have started a background render of the
+        // partial tree; stop it before we free that tree.
+        [self treeWillChange];
+
         NSURL *url = [[[_rootItem fileURL] retain] autorelease];
         [_rootItem release];
         _rootItem = [[FSItem alloc] initWithURL: url];
@@ -932,18 +936,24 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 }
 
 // Keeps the data model in sync, with one change per parent and one notification in the end.
-- (NSUInteger) applyTrashResults: (NSArray*) results forItems: (NSArray*) itemsToMove errors: (NSArray**) errors
+// keepSelection: the user selected something else while the move was running; keep that
+// (minus what was moved) instead of selecting the items that failed.
+- (NSUInteger) applyTrashResults: (NSArray*) results forItems: (NSArray*) itemsToMove keepSelection: (BOOL) keepSelection errors: (NSArray**) errors
 {
 	[self treeWillChange];
 
 	NSUInteger count = [itemsToMove count];
 	NSMutableArray *errorList = [NSMutableArray array];
 
+	NSArray *selectionToKeep = keepSelection ? [[[self selectedItems] retain] autorelease] : nil;
+	FSItem *primaryToKeep = keepSelection ? [[[self selectedItem] retain] autorelease] : nil;
+
 	[self setSelectedItems: @[] primary: nil];
 
 	NSMapTable *childrenByParent = [NSMapTable strongToStrongObjectsMapTable];
 	NSMutableDictionary *trashFolderItems = [NSMutableDictionary dictionary];
 	NSMutableArray *failedItems = [NSMutableArray array];
+	NSHashTable *movedItems = [NSHashTable hashTableWithOptions: NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
 	NSUInteger movedCount = 0;
 
 	[self willChangeValueForKey: @"kindStatistics"];
@@ -959,6 +969,7 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 			continue;
 		}
 		movedCount++;
+		[movedItems addObject: item];
 
 		NSMutableArray *children = [childrenByParent objectForKey: [item parent]];
 		if ( children == nil )
@@ -1001,8 +1012,22 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 
 	[[NSNotificationCenter defaultCenter] postNotificationName: FSItemsChangedNotification object: self];
 
+	if ( keepSelection )
+	{
+		// drop what was moved, including anything inside a moved folder
+		NSMutableArray *keptItems = [NSMutableArray arrayWithCapacity: [selectionToKeep count]];
+		for ( FSItem *item in selectionToKeep )
+		{
+			FSItem *ancestor = item;
+			while ( ancestor != nil && ![movedItems containsObject: ancestor] )
+				ancestor = [ancestor parent];
+			if ( ancestor == nil )
+				[keptItems addObject: item];
+		}
+		[self setSelectedItems: keptItems primary: primaryToKeep];
+	}
 	// What's left selected is what still needs attention.
-	if ( [failedItems count] != 0 )
+	else if ( [failedItems count] != 0 )
 		[self setSelectedItems: failedItems primary: nil];
 
 	if ( errors != NULL )
@@ -1022,7 +1047,7 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 
 	NSArray *urls = [itemsToMove valueForKey: @"fileURL"];
 	NSArray *results = MoveFilesToTrash( urls, [self localFlagsForURLs: urls] );
-	return [self applyTrashResults: results forItems: itemsToMove errors: errors];
+	return [self applyTrashResults: results forItems: itemsToMove keepSelection: NO errors: errors];
 }
 
 - (void) moveItemsToTrashInBackground: (NSArray*) items
@@ -1040,14 +1065,20 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 	NSArray *urls = [itemsToMove valueForKey: @"fileURL"];
 	NSArray *localFlags = [self localFlagsForURLs: urls];
 
+	// to tell whether the user changed the selection while the move runs (the blocks retain these)
+	NSArray *selectionAtStart = [self selectedItems];
+	FSItem *primaryAtStart = [self selectedItem];
+
 	dispatch_async( dispatch_get_global_queue( QOS_CLASS_USER_INITIATED, 0 ), ^{
 		@autoreleasepool
 		{
 			NSArray *results = [MoveFilesToTrash( urls, localFlags ) retain];
 			dispatch_async( dispatch_get_main_queue(), ^{
 				_movingItemsToTrash = NO;
+				BOOL selectionChanged = [self selectedItem] != primaryAtStart
+										|| ![[self selectedItems] isEqualToArray: selectionAtStart];
 				NSArray *errors = nil;
-				NSUInteger movedCount = [self applyTrashResults: results forItems: itemsToMove errors: &errors];
+				NSUInteger movedCount = [self applyTrashResults: results forItems: itemsToMove keepSelection: selectionChanged errors: &errors];
 				[results release];
 				completion( movedCount, errors );
 			});
@@ -1062,6 +1093,10 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 
 - (void) refreshItem: (FSItem*) item
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
 	[self treeWillChange];
 
 	//refresh zoomed item?
@@ -1214,6 +1249,10 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 
 - (void) zoomIntoItem: (FSItem*) item
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
 	[self treeWillChange];
 
     if ( [_zoomStack count] > 0 && item == [_zoomStack lastObject] )
@@ -1235,6 +1274,10 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 
 - (void) zoomOutOneStep
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
 	[self treeWillChange];
 
     if ( [_zoomStack count] > 0 )
@@ -1257,6 +1300,10 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 
 - (void) zoomOutToItem: (FSItem*) item
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
 	[self treeWillChange];
 
     NSAssert( [_zoomStack count] > 0, @"can't zoom out if zoom stack is empty" );
@@ -1555,6 +1602,9 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 	//this global preference option is cached in an instance variable for performance reasons
 	if ( context == ShareKindColors )
 	{
+		// a background treemap render may be reading _kindColors
+		[self treeWillChange];
+
 		//if "share colors" was enabled previously, reset the shared colors so we get "fresh" colors the next time it is turned on again
 		[_kindColors reset];
 		[_kindColors release];

@@ -187,18 +187,24 @@ objectValueForTableColumn: (NSTableColumn *) tableColumn
           writeItems: (NSArray*) items
         toPasteboard: (NSPasteboard*) pboard
 {
-	//currently, we only support single selection
-	NSAssert( [items count] == 1, @"only first item will be written to the pasteboard" );
-	FSItem *item = [items objectAtIndex: 0];
-	
-	if ( ![item isSpecialItem] && [item exists] )
+	// one pasteboard item per file, each FSItem providing its own data lazily
+	NSMutableArray *pasteboardItems = [NSMutableArray arrayWithCapacity: [items count]];
+	for ( FSItem *item in items )
 	{
-		[item writeToPasteboard: pboard];
-		
-		return YES;
+		if ( [item isSpecialItem] || ![item exists] )
+			continue;
+
+		NSPasteboardItem *pasteboardItem = [[[NSPasteboardItem alloc] init] autorelease];
+		[pasteboardItem setDataProvider: item forTypes: [item supportedPasteboardTypes]];
+		[pasteboardItems addObject: pasteboardItem];
 	}
-	else
+
+	if ( [pasteboardItems count] == 0 )
 		return NO;
+
+	[pboard clearContents];
+	[pboard writeObjects: pasteboardItems];
+	return YES;
 }
 
 #pragma mark --------NSOutlineView delegate-----------------

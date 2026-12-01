@@ -107,7 +107,9 @@
 {
 	[_otherSpaceItem release];
 	[_freeSpaceItem release];
-    
+	[_freeSpaceColor release];
+	[_otherSpaceColor release];
+
     [super dealloc];
 }
 
