@@ -782,7 +782,8 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
     [_kindName release];
     _kindName = [CachedKindNameForUTI( uti ) retain];
 
-    if ( _kindName == nil )
+    //no identifier if the file can't be asked (protected, or gone since the scan)
+    if ( _kindName == nil && uti != nil )
     {
         _kindName = [[UTType typeWithIdentifier: uti].localizedDescription retain];
         
@@ -798,6 +799,10 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
         //unregistered types have no description of their own, but all of them say the same
         CacheKindNameForUTI( uti, _kindName );
     }
+
+    //a kind left empty would be looked up again on every -kindName
+    if ( _kindName == nil )
+        _kindName = [UTTypeData.localizedDescription retain];
     
     //let our childs do the same
 	if ( includingChildren && [self isFolder] )
@@ -950,7 +955,7 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 #undef TESTTYPE
 
     // add TIFF is this is an image
-    if ( [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage] )
+    if ( (uti != nil && [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage]) )
         [types addObject: NSPasteboardTypeTIFF];
 
 	return types;
@@ -962,7 +967,7 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 
 	return [type isEqualToString: NSPasteboardTypeFileURL]
 			|| [type isEqualToString: NSPasteboardTypeString]
-			|| ([type isEqualToString: NSPasteboardTypeTIFF] && [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage])
+			|| ([type isEqualToString: NSPasteboardTypeTIFF] && (uti != nil && [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage]))
 			|| ([type isEqualToString: NSPasteboardTypeRTF] && [uti isEqualToString: UTTypeRTF.identifier])
 			|| ([type isEqualToString: NSPasteboardTypeRTFD] && [uti isEqualToString: UTTypeFlatRTFD.identifier])
 			|| ([type isEqualToString: NSPasteboardTypeHTML] && [uti isEqualToString: UTTypeHTML.identifier])
@@ -1009,7 +1014,7 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
     {
         if ([uti isEqualToString: UTTypeTIFF.identifier])
             [item setData:[NSData dataWithContentsOfFile:[url path]] forType:NSPasteboardTypeTIFF];
-        else if ( [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage] )
+        else if ( (uti != nil && [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage]) )
         {
             NSImage *image = [[[NSImage alloc] initWithContentsOfFile:[url path]] autorelease];
             if (image)
@@ -1591,6 +1596,9 @@ static int BulkScannerThreadCount( NSURL *url )
 		if ( kindName != nil )
 			NSMapInsert( kinds, node->uti, kindName );
 	}
+	// e.g. an unregistered type on a file that can't be asked (see -setKindStringIncludingChildren:)
+	if ( kindName == nil )
+		kindName = UTTypeData.localizedDescription;
 	_kindName = [kindName retain];
 
 	return self;
