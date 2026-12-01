@@ -138,7 +138,6 @@ NSString *CollectFileKindStatisticsCanceledException = @"CollectFileKindStatisti
 @interface FileSystemDoc(Private)
 
 - (void) addItemToFileKindStatistic: (FSItem*) item includingChilds: (BOOL) includingChilds;
-- (void) addItem: (FSItem*) item toFileKindStatistics: (NSMutableDictionary*) statistics;
 - (void) removeItemFromFileKindStatistic: (FSItem*) item includingChilds: (BOOL) includingChilds;
 - (void) recalculateFileKindStatisticSizes;
 - (void) removePackagesFromFileKindStatistic: (FSItem*) item;
@@ -462,26 +461,12 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
                 [_kindColors release];
                 _kindColors = nil;
 
-                // Visiting every file would freeze the UI on a big scan. The tree
-                // doesn't change until the scan is reported as finished below.
-                dispatch_async(_scanQueue, ^{
-                    NSMutableDictionary *statistics = [[NSMutableDictionary alloc] init];
-                    @autoreleasepool
-                    {
-                        [self addItem: [self zoomedItem] toFileKindStatistics: statistics];
-                    }
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [self willChangeValueForKey: @"kindStatistics"];
-                        [_fileKindStatistics release];
-                        _fileKindStatistics = statistics;
-                        [self reserveColorsForLargestKinds];
-                        [self didChangeValueForKey: @"kindStatistics"];
-
-                        _lastScanDurationSeconds = subtractTime(getTime(), startTime);
-                        [self finishBackgroundScanCancelled: atomic_load(&_cancelRequested)];
-                        [capturedURL release];
-                    });
-                });
+                // On the main thread: by now the window shows the tree and the
+                // user can trash, zoom or toggle options, which change the tree.
+                [self refreshFileKindStatistics];
+                _lastScanDurationSeconds = subtractTime(getTime(), startTime);
+                [self finishBackgroundScanCancelled: NO];
+                [capturedURL release];
             });
         }
     });
@@ -1656,32 +1641,6 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 - (void) recalculateTotalSize
 {
 	[[self rootItem] recalculateSize: [self showPhysicalFileSize] updateParent: NO];
-}
-
-// Thread-safe as long as nobody changes the tree: touches nothing but "statistics".
-- (void) addItem: (FSItem*) item toFileKindStatistics: (NSMutableDictionary*) statistics
-{
-    if ( item == nil )
-        return;
-
-    if ( [self itemIsNode: item] )
-    {
-        unsigned i = [item childCount];
-        while ( i-- )
-            [self addItem: [item childAtIndex: i] toFileKindStatistics: statistics];
-    }
-    else if ( [item kindName] != nil )
-    {
-        FileKindStatistic *statistic = [statistics objectForKey: [item kindName]];
-        if ( statistic != nil )
-            [statistic addItem: item];
-        else
-        {
-            statistic = [[FileKindStatistic alloc] initWithItem: item];
-            [statistics setObject: statistic forKey: [item kindName]];
-            [statistic release];
-        }
-    }
 }
 
 - (void) addItemToFileKindStatistic: (FSItem*) item includingChilds: (BOOL) includingChilds

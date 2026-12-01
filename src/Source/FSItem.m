@@ -564,6 +564,16 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 	[self setSizeValue: size];
 }
 
+- (void) sortChildrenBySizeRecursive
+{
+	if ( _childs == nil )
+		return;
+
+	for ( FSItem *child in _childs )
+		[child sortChildrenBySizeRecursive];
+	[_childs sortUsingSelector: @selector(compareSizeDescendingly:)];
+}
+
 #pragma mark -----------------sizes-----------------------
 
 - (NSNumber*) size
@@ -1507,9 +1517,10 @@ static int BulkScannerThreadCount( NSURL *url )
 			[self adoptChildrenOfScanNode: root kinds: kinds usePhysicalSize: usePhysicalSize];
 			[self setSizeValue: atomic_load( usePhysicalSize ? &root->physicalSize : &root->logicalSize )];
 
-			// The scanner sorted by physical size.
+			// The scanner sorted by physical size. The items already carry their
+			// logical sizes, so only re-sort (re-reading every file is slow).
 			if ( !usePhysicalSize )
-				[self recalculateSize: NO updateParent: NO];
+				[self sortChildrenBySizeRecursive];
 		}
 	}
 

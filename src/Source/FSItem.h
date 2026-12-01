@@ -84,6 +84,8 @@ typedef enum
 // Sums and sorts the direct children only. Enough after a bulk scan, where every
 // top-level subtree arrives with its sizes already calculated and sorted.
 - (void) recalculateSizeFromDirectChildren;
+// Re-sorts the whole subtree by the sizes the items already have.
+- (void) sortChildrenBySizeRecursive;
 
 - (NSString *) description;
 
