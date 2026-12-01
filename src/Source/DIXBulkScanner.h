@@ -2,6 +2,8 @@
 //  DIXBulkScanner.h
 //  Disk Inventory Z
 //
+//  Created by Nick Winans on Fri Nov 06 2026.
+//
 //  Parallel directory walker built on getattrlistbulk(2). One syscall returns
 //  the metadata of a whole batch of directory entries, so no per-file NSURL,
 //  dictionary or attribute lookup is needed. Results land in arena-allocated C

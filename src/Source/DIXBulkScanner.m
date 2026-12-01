@@ -2,6 +2,8 @@
 //  DIXBulkScanner.m
 //  Disk Inventory Z
 //
+//  Created by Nick Winans on Fri Nov 06 2026.
+//
 //  See DIXBulkScanner.h.
 //
 //  This program is free software; you can redistribute it and/or
