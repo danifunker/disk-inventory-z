@@ -446,7 +446,9 @@
 
 - (void) windowWillClose: (NSNotification*) notification
 {
-	[_treeMapView cancelBackgroundRender];
+	// we (the data source and delegate) go away with the window, but the view
+	// may still be drawn once more while the window closes
+	[_treeMapView detachDataSource];
 
 	[[self document] removeObserver: self forKeyPath: DocKeySelectedItem];
 	

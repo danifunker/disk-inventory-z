@@ -50,6 +50,9 @@ extern NSString *TreeMapViewDidRenderNotification;
 	//returns once the other thread has stopped touching data source and delegate.
 	//If no reload follows, the next draw does one.
 - (BOOL) backgroundRenderCancelled; //any thread
+- (void) detachDataSource;
+	//call when the data source and delegate are about to go away (their window closes):
+	//stops any render and forgets both, so a last redraw can't call into freed objects.
 - (CGFloat) backingScaleForLayout; //any thread
 - (void) reloadAndPerformZoomIntoItem: (NSArray*) path;
 	//before relaod, a zoom in effect is shown

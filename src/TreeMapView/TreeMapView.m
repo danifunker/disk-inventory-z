@@ -136,6 +136,18 @@ NSString *TreeMapViewDidRenderNotification = @"TreeMapViewDidRender";
 #undef REGISTER_DELEGATE
 }
 
+- (void) detachDataSource
+{
+    [self cancelBackgroundRender];
+
+    if ( delegate != nil )
+        [[NSNotificationCenter defaultCenter] removeObserver: delegate name: nil object: self];
+
+    // -setDataSource: and -setDelegate: don't take nil
+    dataSource = nil;
+    delegate = nil;
+}
+
 - (void) setDataSource: (id) new_dataSource
 {
     dataSource = new_dataSource;
@@ -162,6 +174,13 @@ NSString *TreeMapViewDidRenderNotification = @"TreeMapViewDidRender";
 
 - (void) drawRect: (NSRect) rect
 {
+    // detached: the window is closing and the data source may be gone already
+    if ( dataSource == nil )
+    {
+        NSDrawWindowBackground( rect );
+        return;
+    }
+
     // a canceled render that no reload followed
     if ( _renderAbandoned && !_renderInProgress )
     {
