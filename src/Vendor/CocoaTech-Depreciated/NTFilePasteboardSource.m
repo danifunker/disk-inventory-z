@@ -159,7 +159,7 @@ provideDataForType:(NSPasteboardType)type
             {
                 if ([uti isEqualToString: UTTypeTIFF.identifier])
                     [pasteItem setData:[NSData dataWithContentsOfFile:[url path]] forType:NSPasteboardTypeTIFF];
-                else if ( [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage] )
+                else if ( (uti != nil && [[UTType typeWithIdentifier: uti] conformsToType: UTTypeImage]) )
                 {
                     NSImage *image = [[[NSImage alloc] initWithContentsOfFile:[url path]] autorelease];
                     if (image)

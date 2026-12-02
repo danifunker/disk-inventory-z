@@ -51,7 +51,10 @@
 @interface FileSystemDoc : NSDocument
 {
     FSItem *_rootItem;
-    FSItem *_selectedItem;
+    FSItem *_selectedItem;	//the primary selection: the last item the user selected
+    NSArray *_selectedItems;	//everything selected, including _selectedItem
+    BOOL _updatingSelectedItems;
+    BOOL _movingItemsToTrash;
     NSMutableArray *_zoomStack;
     NSMutableDictionary *_fileKindStatistics;	//dictionary: kind name -> FileKindStatistic
 	NSMutableDictionary *_viewOptions;
@@ -85,6 +88,7 @@
 	// read inside the dispatch_sync block (where worker is paused, so no
 	// race). _workerLastRefreshTime is touched only on the worker thread.
 	NSString *_workerCurrentPath;
+	void *_scanHardlinkSet; // DIXInodeSet*, shared by the top-level walks of one scan
 	uint64_t _workerLastRefreshTime;
 
 }
@@ -115,7 +119,14 @@
 
 - (FSItem*) rootItem;
 
-- (BOOL) moveItemToTrash: (FSItem*) item error:(NSError **)error;//will post a "FSItemsChangedNotification"
+// Moves all items in one go and returns how many were moved. Items inside of another
+// listed item come along with it. Those that fail stay selected and in the tree.
+- (NSUInteger) moveItemsToTrash: (NSArray*) items errors: (NSArray**) errors;
+// The same, but the file operations run on another thread. Only one at a time. The
+// items stay in the tree until "completion" gets called on the main thread.
+- (void) moveItemsToTrashInBackground: (NSArray*) items
+						   completion: (void (^)( NSUInteger movedCount, NSArray *errors )) completion;
+- (BOOL) isMovingItemsToTrash;//will post a "FSItemsChangedNotification"
 - (void) refreshItem: (FSItem*) item;//will post a "FSItemsChangedNotification"
 
 - (FSItem*) zoomedItem;
@@ -125,7 +136,10 @@
 - (NSArray*) zoomStack;
 
 - (FSItem*) selectedItem;
-- (void) setSelectedItem: (FSItem*) item; //will post a "GlobalSelectionChangedNotification"
+- (void) setSelectedItem: (FSItem*) item; //will post a "GlobalSelectionChangedNotification"; replaces a multiple selection
+
+- (NSArray*) selectedItems; //never nil; contains the primary selection, if there is one
+- (void) setSelectedItems: (NSArray*) items primary: (FSItem*) primary; //will post a "SelectedItemsChangedNotification"
 
 - (FileKindStatistic*) kindStatisticForItem: (FSItem*) item;
 - (FileKindStatistic*) kindStatisticForKind: (NSString*) kindName;
@@ -142,7 +156,9 @@ extern NSString *DocKeySelectedItem;
 
 /* FileSystemDoc Notifications */
 extern NSString *GlobalSelectionChangedNotification; //userInfo contains new and old selection
+extern NSString *SelectedItemsChangedNotification; //the set of selected items has changed; userInfo is nil
 extern NSString *ZoomedItemChangedNotification; //userInfo contains new and old zoomed item
+extern NSString *FSItemsWillChangeNotification; //sent before the tree or what's derived from it changes; userInfo is nil
 extern NSString *FSItemsChangedNotification; //some items are modified, deleted or added; userInfo is nil
 extern NSString *ViewOptionChangedNotification; //the name of the changed option is stored in userInfo for key ChangedViewOption (see next line)
 extern NSString *ChangedViewOption;

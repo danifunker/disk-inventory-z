@@ -80,3 +80,7 @@ AI was used to help update this fork. That said, a lot of testing has been done 
 GPL v3 — same as the upstream project. See [COPYING](COPYING).
 
 Original copyright © Tjark Derlien. Fork maintained by Dani Sarfati.
+
+The faster scanner, multiple selection and background rendering are based on
+work by Nick Winans in his fork,
+[Nicell/disk-inventory-z](https://github.com/Nicell/disk-inventory-z).

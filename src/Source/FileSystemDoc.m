@@ -16,11 +16,13 @@
 //
 
 #import "FileSystemDoc.h"
+#include <os/lock.h>
 #import "NSURL-Extensions.h"
 #import "MainWindowController.h"
 #import "DrivesPanelController.h"
 #import "FileSizeFormatter.h"
 #import "Timing.h"
+#import "DIXBulkScanner.h"
 #import "InfoPanelController.h"
 #import "FSItem-Utilities.h"
 #import "NSFileManager-Extensions.h"
@@ -150,6 +152,11 @@ NSString *CollectFileKindStatisticsCanceledException = @"CollectFileKindStatisti
 - (void) reserveColorsForLargestKinds;
 
 - (void) recalculateTotalSize;
+- (BOOL) replaceSelectedItems: (NSArray*) items;
+- (void) treeWillChange;
+- (NSArray*) itemsToMoveToTrashFrom: (NSArray*) items;
+- (NSArray*) localFlagsForURLs: (NSArray*) urls;
+- (NSUInteger) applyTrashResults: (NSArray*) results forItems: (NSArray*) itemsToMove keepSelection: (BOOL) keepSelection errors: (NSArray**) errors;
 
 - (NSMutableDictionary*) viewOptions;
 
@@ -165,8 +172,10 @@ NSString *DocKeySelectedItem = @"selectedItem";
 
 /* FileSystemDoc Notifications */
 NSString *GlobalSelectionChangedNotification = @"GlobalSelectionChanged";
+NSString *SelectedItemsChangedNotification = @"SelectedItemsChanged";
 NSString *ZoomedItemChangedNotification = @"ZoomedItemChanged";
 NSString *FSItemsChangedNotification = @"FSItemsChanged";
+NSString *FSItemsWillChangeNotification = @"FSItemsWillChange";
 NSString *ViewOptionChangedNotification = @"ViewOptionsChangedNotification";
 NSString *ChangedViewOption = @"ChangedViewOption";
 NSString *NewItem = @"NewItem";
@@ -235,6 +244,7 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 	[_kindColors release];
 
+    [_selectedItems release];
     [_pendingScanURL release];
     if ( _scanQueue != NULL )
     {
@@ -358,6 +368,8 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) startBackgroundScanForURL: (NSURL*) url
 {
+	[self treeWillChange];
+
     NSParameterAssert( [NSThread isMainThread] );
     if ( _scanInProgress )
     {
@@ -414,6 +426,9 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
                                  usePhysicalSize: usePhysicalSize
                              showPackageContents: showPackageContents];
 
+            DIXInodeSetFree( _scanHardlinkSet );
+            _scanHardlinkSet = NULL;
+
             BOOL cancelled = atomic_load(&_cancelRequested);
             uint64_t doneLoadingTime = getTime();
             LOG(@"loading time: %.2f seconds (cancelled=%d)",
@@ -422,28 +437,35 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
                 g_fileCount + g_folderCount, g_fileCount, g_folderCount);
 
             dispatch_async(dispatch_get_main_queue(), ^{
-                if ( !cancelled )
+                if ( cancelled )
                 {
-                    // Recompute the root's size from scratch. The per-splice
-                    // -insertChild:updateParent:YES accumulates size, but a
-                    // final pass guarantees we account for any edge case
-                    // (hardlink dedup, package sizing) that incremental sums
-                    // might have missed.
+                    [self finishBackgroundScanCancelled: YES];
+                    [capturedURL release];
+                    return;
+                }
+
+                // Every top-level subtree arrived with its sizes calculated and
+                // sorted, so only the root itself needs to be summed up. The old
+                // walker re-sums the whole tree as before, as a last consistency pass.
+                if ( [[NSUserDefaults standardUserDefaults] boolForKey: @"DIXLegacyScanner"] )
                     [_rootItem recalculateSize: [self showPhysicalFileSize]
                                   updateParent: NO];
+                else
+                    [_rootItem recalculateSizeFromDirectChildren];
 
-                    // Reset color assignments so the final treemap render
-                    // assigns the palette in size-descending order (matches
-                    // the original sync-scan behavior). Without this the
-                    // colors are whatever got handed out in scan order.
-                    [_kindColors reset];
-                    [_kindColors release];
-                    _kindColors = nil;
+                // Reset color assignments so the final treemap render
+                // assigns the palette in size-descending order (matches
+                // the original sync-scan behavior). Without this the
+                // colors are whatever got handed out in scan order.
+                [_kindColors reset];
+                [_kindColors release];
+                _kindColors = nil;
 
-                    [self refreshFileKindStatistics];
-                    _lastScanDurationSeconds = subtractTime(getTime(), startTime);
-                }
-                [self finishBackgroundScanCancelled: cancelled];
+                // On the main thread: by now the window shows the tree and the
+                // user can trash, zoom or toggle options, which change the tree.
+                [self refreshFileKindStatistics];
+                _lastScanDurationSeconds = subtractTime(getTime(), startTime);
+                [self finishBackgroundScanCancelled: NO];
                 [capturedURL release];
             });
         }
@@ -461,6 +483,7 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
                     showPackageContents: (BOOL) showPackageContents
 {
     [FSItem resetHardlinkDedup];
+    _scanHardlinkSet = DIXInodeSetCreate();
 
     NSArray<NSURLResourceKey> *keys = @[
         NSURLIsDirectoryKey, NSURLIsPackageKey, NSURLIsVolumeKey,
@@ -525,27 +548,15 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
             {
                 // Opaque package: sum descendant sizes without allocating
                 // FSItems for the contents.
-                unsigned long long pkgSize = 0;
-                NSDirectoryEnumerator *pkgEnum =
-                    [[NSFileManager defaultManager] enumeratorAtURL: childURL
-                                         includingPropertiesForKeys: @[ NSURLTotalFileAllocatedSizeKey,
-                                                                        NSURLFileAllocatedSizeKey ]
-                                                            options: 0
-                                                       errorHandler: nil];
-                for ( NSURL *u in pkgEnum ) @autoreleasepool
-                {
-                    if ( atomic_load(&_cancelRequested) ) break;
-                    NSNumber *sz = nil;
-                    NSURLResourceKey sk = usePhysicalSize ? NSURLTotalFileAllocatedSizeKey
-                                                          : NSURLFileAllocatedSizeKey;
-                    [u getResourceValue: &sz forKey: sk error: nil];
-                    if ( sz != nil )
-                        pkgSize += [sz unsignedLongLongValue];
-                }
-                [orphan setSizeValue: pkgSize];
+                [orphan loadPackageSize];
             }
-            // else: regular file (size already set in init), or volume mount
-            // point (we don't descend into mounted volumes).
+            else if ( !isDir )
+            {
+                // Size the file here, so it lands at the right place in the
+                // sorted child list right away.
+                [orphan loadFileSize: usePhysicalSize];
+            }
+            // else: volume mount point (we don't descend into mounted volumes).
         }
         @catch ( NSException *ex )
         {
@@ -666,6 +677,14 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
         // freed memory (boom). Posting FSItemsChangedNotification with an
         // empty _rootItem makes TreeMapViewController.itemsChanged rebuild
         // the renderer cache from nothing, so subsequent draws are safe.
+        // scanFinished: above may have started a background render of the
+        // partial tree; stop it before we free that tree.
+        [self treeWillChange];
+
+        // Something may be selected in the partial tree; drop it while the
+        // items still exist, as the selection change names the old item.
+        [self setSelectedItems: @[] primary: nil];
+
         NSURL *url = [[[_rootItem fileURL] retain] autorelease];
         [_rootItem release];
         _rootItem = [[FSItem alloc] initWithURL: url];
@@ -698,6 +717,8 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) setShowPhysicalFileSize: (BOOL) show
 {
+	[self treeWillChange];
+
 	[[self viewOptions] setShowPhysicalFileSize: show];
 	
 	[self recalculateTotalSize];
@@ -713,6 +734,8 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) setShowPackageContents: (BOOL) show
 {
+	[self treeWillChange];
+
     show = (show == 0) ? NO : YES;
     if ( show == [[self viewOptions] showPackageContents] )
 		return;
@@ -771,6 +794,8 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) setShowFreeSpace: (BOOL) show
 {
+	[self treeWillChange];
+
 	[[self viewOptions] setShowFreeSpace: show];
 	
 	[self postViewOptionChangedNotificationForOption: ShowFreeSpace];
@@ -783,6 +808,8 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) setShowOtherSpace: (BOOL) show
 {
+	[self treeWillChange];
+
 	[[self viewOptions] setShowOtherSpace: show];
 	
 	[self postViewOptionChangedNotificationForOption: ShowOtherSpace];
@@ -825,87 +852,242 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
     return _rootItem;
 }
 
-- (BOOL) moveItemToTrash: (FSItem*) item error:(NSError **)error
+- (void) treeWillChange
 {
-	NSParameterAssert( item != nil && item != [self zoomedItem] && ![item isSpecialItem] );
-	
-	// file moved to trash (it's new URL)
-    NSURL *newFileInTrash = nil;
-    // FSItem representing the trash folder
-    FSItem *trashItem = nil;
+	[[NSNotificationCenter defaultCenter] postNotificationName: FSItemsWillChangeNotification object: self];
+}
 
-	//As the trash visible to the user only shows trashed files/folders on local volumes,
-	//we delete files/folders on network volumes (like the Finder does).
-	//If we would perform a NSWorkspaceRecycleOperation on a file/folder residing on a network volume,
-	//it would be moved to .Trashes/.<user-id> on that volume.
-	
-	if ( [[item fileURL] isLocalVolume] )
+// A folder and something inside of it may both be selected. Moving the
+// folder takes care of both, and the inner move would just fail.
+- (NSArray*) itemsToMoveToTrashFrom: (NSArray*) items
+{
+	NSSet *itemSet = [NSSet setWithArray: items];
+	NSMutableArray *itemsToMove = [NSMutableArray arrayWithCapacity: [items count]];
+	for ( FSItem *item in items )
 	{
-        NSFileManager *fm = [NSFileManager defaultManager];
-        
-        NSURL *trashURL = [fm URLForDirectory:NSTrashDirectory inDomain:NSUserDomainMask appropriateForURL:[item fileURL] create:NO error:nil];
-        
-        if ( trashURL != nil )
-            trashItem = [[self rootItem] findItemByAbsolutePath: [trashURL path] allowAncestors: NO];
-        
-        // move file/folder to trash
-        if ( ![fm trashItemAtURL:[item fileURL] resultingItemURL:&newFileInTrash error:error] )
-            return NO;
-	}
-	else
-    {
-        // delete file
-        if ( ![[NSFileManager defaultManager] removeItemAtURL:[item fileURL] error: error] )
-               return NO;
-    }
-	
-	//if the selected item should be removed, invalidate our selection
-	if ( [self selectedItem] == item )
-		[self setSelectedItem: nil];
-    
-    // keep data model in sync: remove from folder item, add to trash item, update file kind statistic
-	
-	// remove the item from the parent's list
-	FSItem *parent = [item parent];
-	NSAssert( parent != nil, @"root item shouldn't be deletable" );
-	
-	//retain and autorelease "item", so it will be accessible till all is done
-	[[item retain] autorelease];
-	
-	[parent removeChild: item updateParent: YES];
-	
-	//keep kind statistic in sync
-	[self willChangeValueForKey: @"kindStatistics"];
-	[self removeItemFromFileKindStatistic: item includingChilds: YES];
-	
-	//the users's trash may have been created with the trash operation (if item is not on the same volume as the user's home)
-	//in this case, we won't see the trashed item, as we are not showing the trash folder currently 
-	if ( trashItem != nil && newFileInTrash != nil )
-    {
-        //keep the size of "itemTrashed", but associate with the valid URL
-        [item setFileURL: newFileInTrash];
+		if ( [item isSpecialItem] || item == [self zoomedItem] || [item parent] == nil )
+			continue;
 
-        [trashItem insertChild: item updateParent: YES];
-        
-        //keep kind statistic in sync
-        [self addItemToFileKindStatistic: item includingChilds: YES];
-    }
-    
-	//"checkTrash" may have editied the kind statistic, so notify observers but now
+		BOOL ancestorIsSelected = NO;
+		for ( FSItem *ancestor = [item parent]; ancestor != nil && !ancestorIsSelected; ancestor = [ancestor parent] )
+			ancestorIsSelected = [itemSet containsObject: ancestor];
+
+		if ( !ancestorIsSelected )
+			[itemsToMove addObject: item];
+	}
+	return itemsToMove;
+}
+
+// Thread-safe. Returns one dictionary per URL: its new URL if it has one, or the error.
+static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
+{
+	NSUInteger count = [urls count];
+	NSMutableArray *results = [NSMutableArray arrayWithCapacity: count];
+	for ( NSUInteger i = 0; i < count; i++ )
+		[results addObject: [NSNull null]];
+	os_unfair_lock *resultsLock = malloc( sizeof(os_unfair_lock) );
+	*resultsLock = OS_UNFAIR_LOCK_INIT;
+
+	// Each move is a quick rename within the volume, so they can run side by side.
+	dispatch_apply( count, dispatch_get_global_queue( QOS_CLASS_USER_INITIATED, 0 ), ^( size_t i ) {
+		@autoreleasepool
+		{
+			NSFileManager *fileManager = [NSFileManager defaultManager];
+			NSURL *newURL = nil;
+			NSError *error = nil;
+			// Items on network volumes get deleted (like the Finder does).
+			BOOL succeeded = [[localFlags objectAtIndex: i] boolValue]
+				? [fileManager trashItemAtURL: [urls objectAtIndex: i] resultingItemURL: &newURL error: &error]
+				: [fileManager removeItemAtURL: [urls objectAtIndex: i] error: &error];
+
+			NSMutableDictionary *result = [NSMutableDictionary dictionaryWithObject: @(succeeded) forKey: @"succeeded"];
+			if ( newURL != nil )
+				[result setObject: newURL forKey: @"newURL"];
+			if ( error != nil )
+				[result setObject: error forKey: @"error"];
+
+			os_unfair_lock_lock( resultsLock );
+			[results replaceObjectAtIndex: i withObject: result];
+			os_unfair_lock_unlock( resultsLock );
+		}
+	});
+	free( resultsLock );
+
+	return results;
+}
+
+- (NSArray*) localFlagsForURLs: (NSArray*) urls
+{
+	NSMutableArray *flags = [NSMutableArray arrayWithCapacity: [urls count]];
+	for ( NSURL *url in urls )
+		[flags addObject: @([url isLocalVolume])];
+	return flags;
+}
+
+// Keeps the data model in sync, with one change per parent and one notification in the end.
+// keepSelection: the user selected something else while the move was running; keep that
+// (minus what was moved) instead of selecting the items that failed.
+- (NSUInteger) applyTrashResults: (NSArray*) results forItems: (NSArray*) itemsToMove keepSelection: (BOOL) keepSelection errors: (NSArray**) errors
+{
+	[self treeWillChange];
+
+	NSUInteger count = [itemsToMove count];
+	NSMutableArray *errorList = [NSMutableArray array];
+
+	NSArray *selectionToKeep = keepSelection ? [[[self selectedItems] retain] autorelease] : nil;
+	FSItem *primaryToKeep = keepSelection ? [[[self selectedItem] retain] autorelease] : nil;
+
+	[self setSelectedItems: @[] primary: nil];
+
+	NSMapTable *childrenByParent = [NSMapTable strongToStrongObjectsMapTable];
+	NSMutableDictionary *trashFolderItems = [NSMutableDictionary dictionary];
+	NSMutableArray *failedItems = [NSMutableArray array];
+	NSHashTable *movedItems = [NSHashTable hashTableWithOptions: NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+	NSUInteger movedCount = 0;
+
+	[self willChangeValueForKey: @"kindStatistics"];
+	for ( NSUInteger i = 0; i < count; i++ )
+	{
+		FSItem *item = [itemsToMove objectAtIndex: i];
+		NSDictionary *result = [results objectAtIndex: i];
+		if ( ![[result objectForKey: @"succeeded"] boolValue] )
+		{
+			[failedItems addObject: item];
+			if ( [result objectForKey: @"error"] != nil )
+				[errorList addObject: [result objectForKey: @"error"]];
+			continue;
+		}
+		movedCount++;
+		[movedItems addObject: item];
+
+		NSMutableArray *children = [childrenByParent objectForKey: [item parent]];
+		if ( children == nil )
+		{
+			children = [NSMutableArray array];
+			[childrenByParent setObject: children forKey: [item parent]];
+		}
+		[children addObject: item];
+		[self removeItemFromFileKindStatistic: item includingChilds: YES];
+	}
+
+	for ( FSItem *parent in childrenByParent )
+		[parent removeChildren: [childrenByParent objectForKey: parent] updateParent: YES];
+
+	for ( NSUInteger i = 0; i < count; i++ )
+	{
+		NSURL *newURL = [[results objectAtIndex: i] objectForKey: @"newURL"];
+		if ( newURL == nil )
+			continue;
+
+		// The trash folder is only part of the tree if the user scanned it.
+		NSString *trashPath = [[newURL URLByDeletingLastPathComponent] path];
+		id trashFolderItem = [trashFolderItems objectForKey: trashPath];
+		if ( trashFolderItem == nil )
+		{
+			trashFolderItem = [[self rootItem] findItemByAbsolutePath: trashPath allowAncestors: NO];
+			if ( trashFolderItem == nil )
+				trashFolderItem = [NSNull null];
+			[trashFolderItems setObject: trashFolderItem forKey: trashPath];
+		}
+		if ( trashFolderItem != [NSNull null] )
+		{
+			FSItem *item = [itemsToMove objectAtIndex: i];
+			[item setFileURL: newURL];
+			[trashFolderItem insertChild: item updateParent: YES];
+			[self addItemToFileKindStatistic: item includingChilds: YES];
+		}
+	}
 	[self didChangeValueForKey: @"kindStatistics"];
-	
-	//notify observers of the change
+
 	[[NSNotificationCenter defaultCenter] postNotificationName: FSItemsChangedNotification object: self];
-	
-	//try to set "parent" as new selection
-	if ( parent != [self zoomedItem] )
-		[self setSelectedItem: parent];
-	
-	return YES;
+
+	if ( keepSelection )
+	{
+		// drop what was moved, including anything inside a moved folder
+		NSMutableArray *keptItems = [NSMutableArray arrayWithCapacity: [selectionToKeep count]];
+		for ( FSItem *item in selectionToKeep )
+		{
+			FSItem *ancestor = item;
+			while ( ancestor != nil && ![movedItems containsObject: ancestor] )
+				ancestor = [ancestor parent];
+			if ( ancestor == nil )
+				[keptItems addObject: item];
+		}
+		[self setSelectedItems: keptItems primary: primaryToKeep];
+	}
+	// What's left selected is what still needs attention.
+	else if ( [failedItems count] != 0 )
+		[self setSelectedItems: failedItems primary: nil];
+
+	if ( errors != NULL )
+		*errors = errorList;
+	return movedCount;
+}
+
+- (NSUInteger) moveItemsToTrash: (NSArray*) items errors: (NSArray**) errors
+{
+	NSArray *itemsToMove = [self itemsToMoveToTrashFrom: items];
+	if ( [itemsToMove count] == 0 )
+	{
+		if ( errors != NULL )
+			*errors = @[];
+		return 0;
+	}
+
+	NSArray *urls = [itemsToMove valueForKey: @"fileURL"];
+	NSArray *results = MoveFilesToTrash( urls, [self localFlagsForURLs: urls] );
+	return [self applyTrashResults: results forItems: itemsToMove keepSelection: NO errors: errors];
+}
+
+- (void) moveItemsToTrashInBackground: (NSArray*) items
+						   completion: (void (^)( NSUInteger movedCount, NSArray *errors )) completion
+{
+	NSArray *itemsToMove = [self itemsToMoveToTrashFrom: items];
+	if ( [itemsToMove count] == 0 || _movingItemsToTrash )
+	{
+		completion( 0, @[] );
+		return;
+	}
+
+	_movingItemsToTrash = YES;
+
+	NSArray *urls = [itemsToMove valueForKey: @"fileURL"];
+	NSArray *localFlags = [self localFlagsForURLs: urls];
+
+	// to tell whether the user changed the selection while the move runs (the blocks retain these)
+	NSArray *selectionAtStart = [self selectedItems];
+	FSItem *primaryAtStart = [self selectedItem];
+
+	dispatch_async( dispatch_get_global_queue( QOS_CLASS_USER_INITIATED, 0 ), ^{
+		@autoreleasepool
+		{
+			NSArray *results = [MoveFilesToTrash( urls, localFlags ) retain];
+			dispatch_async( dispatch_get_main_queue(), ^{
+				_movingItemsToTrash = NO;
+				BOOL selectionChanged = [self selectedItem] != primaryAtStart
+										|| ![[self selectedItems] isEqualToArray: selectionAtStart];
+				NSArray *errors = nil;
+				NSUInteger movedCount = [self applyTrashResults: results forItems: itemsToMove keepSelection: selectionChanged errors: &errors];
+				[results release];
+				completion( movedCount, errors );
+			});
+		}
+	});
+}
+
+- (BOOL) isMovingItemsToTrash
+{
+	return _movingItemsToTrash;
 }
 
 - (void) refreshItem: (FSItem*) item
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
+	[self treeWillChange];
+
 	//refresh zoomed item?
 	if ( item == nil )
 		item = [self zoomedItem];
@@ -1056,6 +1238,12 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) zoomIntoItem: (FSItem*) item
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
+	[self treeWillChange];
+
     if ( [_zoomStack count] > 0 && item == [_zoomStack lastObject] )
         return;
 	
@@ -1075,6 +1263,12 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) zoomOutOneStep
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
+	[self treeWillChange];
+
     if ( [_zoomStack count] > 0 )
     {
 		FSItem *oldZoomedItem = [[[self zoomedItem] retain] autorelease];
@@ -1095,6 +1289,12 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) zoomOutToItem: (FSItem*) item
 {
+	//the tree and the zoom stay as they are until a move to the trash has been applied
+	if ( _movingItemsToTrash )
+		return;
+
+	[self treeWillChange];
+
     NSAssert( [_zoomStack count] > 0, @"can't zoom out if zoom stack is empty" );
     
     NSParameterAssert( item == nil
@@ -1147,19 +1347,63 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 
 - (void) setSelectedItem: (FSItem*) item
 {
-    if ( _selectedItem == item )
-        return;
+	BOOL itemsChanged = NO;
+	if ( !_updatingSelectedItems )
+		itemsChanged = [self replaceSelectedItems: item != nil ? @[ item ] : @[]];
 
-	FSItem *oldSelectedItem = _selectedItem;
-    
-	_selectedItem = item;
-		
-    //post notification
-	[self postNotificationName: GlobalSelectionChangedNotification oldItem: oldSelectedItem newItem: _selectedItem];
-	
-	//keep info panel in sync
-	if ( [[InfoPanelController sharedController] panelIsVisible] )
-		[[InfoPanelController sharedController] showPanelWithFSItem: _selectedItem];
+    if ( _selectedItem != item )
+    {
+		FSItem *oldSelectedItem = _selectedItem;
+
+		_selectedItem = item;
+
+		//post notification
+		[self postNotificationName: GlobalSelectionChangedNotification oldItem: oldSelectedItem newItem: _selectedItem];
+
+		//keep info panel in sync
+		if ( [[InfoPanelController sharedController] panelIsVisible] )
+			[[InfoPanelController sharedController] showPanelWithFSItem: _selectedItem];
+    }
+
+	if ( itemsChanged )
+		[[NSNotificationCenter defaultCenter] postNotificationName: SelectedItemsChangedNotification object: self];
+}
+
+- (BOOL) replaceSelectedItems: (NSArray*) items
+{
+	if ( _selectedItems == items || [_selectedItems isEqualToArray: items] || ( _selectedItems == nil && [items count] == 0 ) )
+		return NO;
+
+	// autorelease: the old array may hold the last reference to the old primary
+	// item, and -setSelectedItem: still names that item in its notification
+	[_selectedItems autorelease];
+	_selectedItems = [items copy];
+	return YES;
+}
+
+- (NSArray*) selectedItems
+{
+	return _selectedItems != nil ? _selectedItems : @[];
+}
+
+- (void) setSelectedItems: (NSArray*) items primary: (FSItem*) primary
+{
+	NSMutableOrderedSet *uniqueItems = [NSMutableOrderedSet orderedSetWithCapacity: [items count]];
+	for ( FSItem *item in items )
+		if ( ![item isSpecialItem] )
+			[uniqueItems addObject: item];
+
+	if ( primary == nil || ![uniqueItems containsObject: primary] )
+		primary = [uniqueItems lastObject];
+
+	BOOL itemsChanged = [self replaceSelectedItems: [uniqueItems array]];
+
+	_updatingSelectedItems = YES;
+	[self setSelectedItem: primary];
+	_updatingSelectedItems = NO;
+
+	if ( itemsChanged )
+		[[NSNotificationCenter defaultCenter] postNotificationName: SelectedItemsChangedNotification object: self];
 }
 
 - (NSString *)displayName
@@ -1307,6 +1551,21 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 	return !atomic_load(&_cancelRequested);
 }
 
+- (void) fsItemScanningPath: (NSString*) path
+{
+	if ( !_scanInProgress )
+		return;
+
+	NSString *copy = [path copy];
+	[_workerCurrentPath release];
+	_workerCurrentPath = copy;
+}
+
+- (void*) fsItemHardlinkSet
+{
+	return _scanInProgress ? _scanHardlinkSet : NULL;
+}
+
 - (BOOL) fsItemShouldIgnoreCreatorCode: (FSItem*) item
 {
 	return [self ignoreCreatorCode];
@@ -1334,6 +1593,9 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
 	//this global preference option is cached in an instance variable for performance reasons
 	if ( context == ShareKindColors )
 	{
+		// a background treemap render may be reading _kindColors
+		[self treeWillChange];
+
 		//if "share colors" was enabled previously, reset the shared colors so we get "fresh" colors the next time it is turned on again
 		[_kindColors reset];
 		[_kindColors release];

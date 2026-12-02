@@ -65,3 +65,7 @@ Tjark Derlien. Notable structural changes from upstream:
   framework.
 - macOS 13+ targeting, hardened runtime, Developer ID signing, and
   notarization driven by GitHub Actions.
+
+The parallel bulk scanner (`DIXBulkScanner`), multiple selection and
+background rendering are ported from Nick Winans' fork,
+[Nicell/disk-inventory-z](https://github.com/Nicell/disk-inventory-z).

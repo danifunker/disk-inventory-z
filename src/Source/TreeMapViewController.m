@@ -25,6 +25,7 @@
 
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context;
 - (void) onDocumentSelectionChanged;
+- (void) selectedItemsChanged: (NSNotification*) notification;
 - (void) reloadData;
 
 @end
@@ -63,6 +64,21 @@
 							 object: doc];
 
     [notificationCenter addObserver: self
+						   selector: @selector(treeWillChange:)
+							   name: FSItemsWillChangeNotification
+							 object: doc];
+
+    [notificationCenter addObserver: self
+						   selector: @selector(treeMapViewDidRender:)
+							   name: TreeMapViewDidRenderNotification
+							 object: _treeMapView];
+
+    [notificationCenter addObserver: self
+						   selector: @selector(selectedItemsChanged:)
+							   name: SelectedItemsChangedNotification
+							 object: doc];
+
+    [notificationCenter addObserver: self
 						   selector: @selector(windowWillClose:)
 							   name: NSWindowWillCloseNotification
 							 object: [_treeMapView window]];
@@ -91,7 +107,9 @@
 {
 	[_otherSpaceItem release];
 	[_freeSpaceItem release];
-    
+	[_freeSpaceColor release];
+	[_otherSpaceColor release];
+
     [super dealloc];
 }
 
@@ -192,12 +210,22 @@
 			color = [[[self document] fileTypeColors] colorForItem: fsItem];
 			break;
 		case FreeSpaceItem:
+			if ( ![NSThread isMainThread] )
+			{
+				color = _freeSpaceColor;
+				break;
+			}
 			// Resolve dynamic/catalog color to concrete RGB first — normalizeColor
 			// queries -colorSpace, which throws on appearance-aware catalog colors.
 			color = [[DIXPieChartView freeSpaceColor] colorUsingColorSpace: [NSColorSpace genericRGBColorSpace]];
 			color = [TMVCushionRenderer normalizeColor: color];
 			break;
 		case OtherSpaceItem:
+			if ( ![NSThread isMainThread] )
+			{
+				color = _otherSpaceColor;
+				break;
+			}
 			color = [[DIXPieChartView otherSpaceColor] colorUsingColorSpace: [NSColorSpace genericRGBColorSpace]];
 			color = [TMVCushionRenderer normalizeColor: color];
 			break;
@@ -215,15 +243,19 @@
         //so the user gets feedback for which item the menu is shown 
         NSPoint point = [event locationInWindow];
 
+        // no cell if the new picture is still being rendered
         TMVCellId cell = [_treeMapView cellIdByPoint: point inViewCoords: NO];
-        NSAssert1( cell != nil, @"No item at %@", NSStringFromPoint(point) );
+        if ( cell == nil )
+            return;
 		
 		FSItem *fsItem = [_treeMapView itemByCellId: cell];
 
 		if ( ![fsItem isSpecialItem] )
 		{
+			// A click on part of a multiple selection keeps it, so the menu acts on all of it.
 			FileSystemDoc *document = [self document];
-			[document setSelectedItem: fsItem];
+			if ( ![[document selectedItems] containsObject: fsItem] )
+				[document setSelectedItem: fsItem];
 		}
 		
 		[self onDocumentSelectionChanged];
@@ -265,17 +297,48 @@
 
 - (void) treeMapViewSelectionDidChange: (NSNotification*) notification
 {
+    NSEventModifierFlags modifiers = [(TreeMapView*)_treeMapView takeSelectionClickModifiers];
     FSItem *item = [(TreeMapView*)_treeMapView selectedItem];
 
     FileSystemDoc *doc = [self document];
 
+    if ( modifiers != 0 )
+    {
+        // Command or Shift-click adds the item, or takes it out again. The treemap
+        // has no order that would give a Shift-click a range to select.
+        if ( item != nil && ![item isSpecialItem] )
+        {
+            NSMutableArray *items = [[[doc selectedItems] mutableCopy] autorelease];
+            if ( [items containsObject: item] )
+                [items removeObject: item];
+            else
+                [items addObject: item];
+
+            [doc setSelectedItems: items primary: [items containsObject: item] ? item : [items lastObject]];
+        }
+        // the click may have moved the highlight to something that isn't selected
+        [self onDocumentSelectionChanged];
+        return;
+    }
+
     //if we are notified about the selection change after we've set the selection by ourself
     //(e.g. in 'onDocumentSelectionChanged') we don't want to post any notification
-    if ( [doc selectedItem] != item
+    if ( ( [doc selectedItem] != item || [[doc selectedItems] count] > 1 )
 		 && ![item isSpecialItem] )
     {
         [doc setSelectedItem: item];
     }
+}
+
+- (void) selectedItemsChanged: (NSNotification*) notification
+{
+    FileSystemDoc *doc = [self document];
+
+    NSMutableSet *additionalItems = [NSMutableSet setWithArray: [doc selectedItems]];
+    if ( [doc selectedItem] != nil )
+        [additionalItems removeObject: [doc selectedItem]];
+
+    [_treeMapView setAdditionalSelectedItems: additionalItems];
 }
 
 #pragma mark --------document notifications-----------------
@@ -301,6 +364,8 @@
 
 - (void) rebuildSpaceItemsAndReload
 {
+	[_treeMapView cancelBackgroundRender];
+
 	//create new "free space" and "other space" items
 	//(don't use [self rootItem] as we want the root, not the zoomed item)
 	FSItem *rootItem =  [[self document] rootItem];
@@ -310,7 +375,25 @@
 	[_freeSpaceItem release];
 	_freeSpaceItem = [[FSItem alloc] initAsFreeSpaceItemForParent: rootItem];
 
-    [self reloadData];
+	// what the render on the other thread can't work out by itself
+	[[self document] fileTypeColors];
+	[_freeSpaceColor release];
+	_freeSpaceColor = [[TMVCushionRenderer normalizeColor: [[DIXPieChartView freeSpaceColor] colorUsingColorSpace: [NSColorSpace genericRGBColorSpace]]] retain];
+	[_otherSpaceColor release];
+	_otherSpaceColor = [[TMVCushionRenderer normalizeColor: [[DIXPieChartView otherSpaceColor] colorUsingColorSpace: [NSColorSpace genericRGBColorSpace]]] retain];
+
+    [_treeMapView reloadDataInBackground];
+}
+
+- (void) treeWillChange: (NSNotification*) notification
+{
+	[_treeMapView cancelBackgroundRender];
+}
+
+- (void) treeMapViewDidRender: (NSNotification*) notification
+{
+	[self onDocumentSelectionChanged];
+	[self selectedItemsChanged: nil];
 }
 
 - (void) zoomedItemChanged: (NSNotification*) notification
@@ -363,6 +446,10 @@
 
 - (void) windowWillClose: (NSNotification*) notification
 {
+	// we (the data source and delegate) go away with the window, but the view
+	// may still be drawn once more while the window closes
+	[_treeMapView detachDataSource];
+
 	[[self document] removeObserver: self forKeyPath: DocKeySelectedItem];
 	
     [[NSNotificationCenter defaultCenter] removeObserver: self];
@@ -404,6 +491,7 @@
 {
 	[_treeMapView reloadData];
 	[self onDocumentSelectionChanged];
+	[self selectedItemsChanged: nil];
 }
 
 @end

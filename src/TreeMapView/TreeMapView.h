@@ -15,12 +15,25 @@
 
 typedef TMVItem* TMVCellId;
 
+extern NSString *TreeMapViewDidRenderNotification;
+
 @interface TreeMapView : NSView <NSViewToolTipOwner>
 {
     TMVItem *_rootItemRenderer;
     IBOutlet id delegate;
     IBOutlet id dataSource;
     TMVItem *_selectedRenderer;
+    NSSet *_additionalSelectedItems;
+    NSMutableArray *_additionalSelectedRenderers;
+    NSEventModifierFlags _selectionClickModifiers;
+
+    // background rendering, see -reloadDataInBackground
+    BOOL _renderInProgress;
+    BOOL _renderAbandoned;
+    _Atomic BOOL _renderCancelled;
+    unsigned _renderGeneration;
+    dispatch_group_t _renderGroup;
+    _Atomic CGFloat _layoutScale;
     TMVItem *_touchedRenderer;
     NSBitmapImageRep *_cachedContent;
 	id _zoomer;
@@ -28,6 +41,19 @@ typedef TMVItem* TMVCellId;
 
 - (void) invalidateCanvasCache; //just delete the cached view content
 - (void) reloadData;
+- (void) reloadDataInBackground;
+	//lays out and draws on another thread while the old picture stays up, then posts
+	//TreeMapViewDidRenderNotification. Until then there are no cells to hit or select.
+	//The data source and delegate get called on that thread, so nothing they read may
+	//change until the render is done: call -cancelBackgroundRender before changing it.
+- (void) cancelBackgroundRender;
+	//returns once the other thread has stopped touching data source and delegate.
+	//If no reload follows, the next draw does one.
+- (BOOL) backgroundRenderCancelled; //any thread
+- (void) detachDataSource;
+	//call when the data source and delegate are about to go away (their window closes):
+	//stops any render and forgets both, so a last redraw can't call into freed objects.
+- (CGFloat) backingScaleForLayout; //any thread
 - (void) reloadAndPerformZoomIntoItem: (NSArray*) path;
 	//before relaod, a zoom in effect is shown
 	//"path" identifies the data item in which will be zoomed;
@@ -52,6 +78,10 @@ typedef TMVItem* TMVCellId;
 - (void) selectItemByCellId: (TMVCellId) cellId;
 	//selects a treemap cell
 - (void) selectItemByPathToItem: (NSArray*) path;
+- (void) setAdditionalSelectedItems: (NSSet*) items;
+	//highlights these data items too; only the data source knows what they mean together
+- (NSEventModifierFlags) takeSelectionClickModifiers;
+	//Command or Shift, if the selection change being notified came from such a click; reading clears it
 	//item to select is identified by path from root to item in question (<root><child1><child2><itemtoSelect>)
 
 - (NSRect) itemRectByCellId: (TMVCellId) cellId;

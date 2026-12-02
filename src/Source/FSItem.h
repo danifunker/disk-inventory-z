@@ -40,6 +40,14 @@ typedef enum
     NSMutableArray<FSItem*> *_childs;
 	id _delegate;
 	BOOL _hardlinkDuplicate; //YES: this item is a second-or-later hardlink to an inode already counted in this scan, so its size should be charged as 0 to avoid double-counting
+
+	// Filled in by the bulk scanner. Such an item knows all of this without any
+	// file system access and has no _fileURL until something asks for it.
+	BOOL _hasScanInfo;
+	BOOL _scanIsFolder, _scanIsPackage, _scanIsAlias;
+	BOOL _scanIsOpaquePackage;	// a package the scanner summed up without creating children
+	NSString *_scanName;
+	UInt64 _scanLogicalSize, _scanPhysicalSize;
 }
 
 - (id) initWithPath: (NSString *) path;
@@ -68,6 +76,18 @@ typedef enum
 
 - (void) loadChildren;
 
+// Sums the size of this package's contents without creating items for them.
+- (void) loadPackageSize;
+
+// Sizes a top-level file, charging a hardlinked inode only once per scan.
+- (void) loadFileSize: (BOOL) usePhysicalSize;
+
+// Sums and sorts the direct children only. Enough after a bulk scan, where every
+// top-level subtree arrives with its sizes already calculated and sorted.
+- (void) recalculateSizeFromDirectChildren;
+// Re-sorts the whole subtree by the sizes the items already have.
+- (void) sortChildrenBySizeRecursive;
+
 - (NSString *) description;
 
 - (BOOL) isFolder; //returns NO for an alias pointing to a directory (in contrast to NTFileDesc.isDirectory)
@@ -87,6 +107,7 @@ typedef enum
 - (unsigned) childCount;
 
 - (void) removeChild: (FSItem*) child updateParent: (BOOL) updateParent; //child will be released!
+- (void) removeChildren: (NSArray<FSItem*>*) children updateParent: (BOOL) updateParent; //one pass, however many children
 - (void) insertChild: (FSItem*) newChild updateParent: (BOOL) updateParent;
 - (void) replaceChild: (FSItem*) oldChild withItem: (FSItem*) newChild updateParent: (BOOL) updateParent;
 
@@ -112,6 +133,7 @@ typedef enum
 - (NSString *) displayFolderName; //folder name relative to root item, not "/"
 - (NSString *) displayPath; //path relative to root item, not "/"
 - (NSString *) kindName;
+- (NSString *) kindNameIfKnown; //no lazy lookup, so safe off the main thread while nothing changes the item
 
 - (NSComparisonResult) compareSize: (FSItem*) other;
 - (NSComparisonResult) compareDisplayName: (FSItem*) other;
@@ -136,6 +158,10 @@ typedef enum
 - (BOOL) fsItemShouldLookIntoPackages: (FSItem*) item; //set kind string in "loadChilds?";
 													   //default is NO (if not implemented by delegate)
 - (BOOL) fsItemShouldUsePhysicalFileSize: (FSItem*) item;
+//The bulk scanner reports where it is at from the thread that called "loadChildren".
+- (void) fsItemScanningPath: (NSString*) path;
+//Lets all top-level walks of one scan share their hardlink bookkeeping (DIXInodeSet*).
+- (void*) fsItemHardlinkSet;
 @end
 
 //Exception raised by FSItem
