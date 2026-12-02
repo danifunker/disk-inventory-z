@@ -681,6 +681,10 @@ NSString *DIXScanItemCount = @"DIXScanItemCount";
         // partial tree; stop it before we free that tree.
         [self treeWillChange];
 
+        // Something may be selected in the partial tree; drop it while the
+        // items still exist, as the selection change names the old item.
+        [self setSelectedItems: @[] primary: nil];
+
         NSURL *url = [[[_rootItem fileURL] retain] autorelease];
         [_rootItem release];
         _rootItem = [[FSItem alloc] initWithURL: url];
@@ -1370,7 +1374,9 @@ static NSArray *MoveFilesToTrash( NSArray *urls, NSArray *localFlags )
 	if ( _selectedItems == items || [_selectedItems isEqualToArray: items] || ( _selectedItems == nil && [items count] == 0 ) )
 		return NO;
 
-	[_selectedItems release];
+	// autorelease: the old array may hold the last reference to the old primary
+	// item, and -setSelectedItem: still names that item in its notification
+	[_selectedItems autorelease];
 	_selectedItems = [items copy];
 	return YES;
 }
