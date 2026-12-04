@@ -345,8 +345,15 @@ objectValueForTableColumn: (NSTableColumn *) tableColumn
 {
     FSItem *item = [[self document] selectedItem];
 	
+	// -selectedItemsChanged: may have selected the row already (it runs first when the
+	// item's folder is expanded), but it doesn't scroll, so the row can still be off screen.
 	if ( item == (FSItem*) [_outlineView selectedItem] )
+	{
+		NSInteger row = item != nil ? [_outlineView rowForItem: item] : -1;
+		if ( row >= 0 )
+			[_outlineView scrollRowToVisible: row];
 		return;
+	}
 	
     BOOL wasSyncingSelection = _syncingSelection;
     _syncingSelection = YES;
