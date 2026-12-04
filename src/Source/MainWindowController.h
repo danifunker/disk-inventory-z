@@ -43,6 +43,12 @@
 
 	// Lazily created when the treemap-settings toolbar button is first hit.
 	NSPopover *_treeMapSettingsPopover;
+
+	// Items passed through by "Select Parent Folder", oldest first; the last one is
+	// the current selection. "Step Back Down" walks it backwards. Any other selection
+	// change empties it.
+	NSMutableArray *_parentWalkTrail;
+	BOOL _walkingParentTrail;
 }
 
 + (FileSystemDoc*) documentForView: (NSView*) view;
@@ -67,6 +73,7 @@
 - (IBAction) showFreeSpace:(id)sender;
 - (IBAction) showOtherSpace:(id)sender;
 - (IBAction) selectParentItem:(id)sender;
+- (IBAction) stepBackDown:(id)sender;
 - (IBAction) changeSplitting:(id)sender;
 - (IBAction) showInformationPanel:(id)sender;
 - (IBAction) showPhysicalSizes:(id) sender;

@@ -224,9 +224,14 @@ CA
                             <menuItem isSeparatorItem="YES" id="225">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>
-                            <menuItem title="Übergeordneten Ordner auswählen" keyEquivalent="u" id="226">
+                            <menuItem title="Übergeordneten Ordner auswählen" keyEquivalent="" id="226">
                                 <connections>
                                     <action selector="selectParentItem:" target="-1" id="227"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Wieder hinunter" keyEquivalent="" id="DIZ-stepdown">
+                                <connections>
+                                    <action selector="stepBackDown:" target="-1" id="DIZ-stepdown-act"/>
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="240">
