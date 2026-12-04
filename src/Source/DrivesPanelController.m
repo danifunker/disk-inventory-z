@@ -279,13 +279,24 @@ NSString * const DIXShowMountedImagesKey   = @"DIXShowMountedImages";
 		tgt.origin.y = NSMaxY(cur) - tgt.size.height;
 		[_volumesPanel setFrame: tgt display: NO];
 	}
-	[[self panel] orderFront: nil];
 
 	// Fit the panel to the current number of volume rows (the count can
 	// differ from when _naturalFrame was last snapshotted — drives mounted
 	// or unmounted, filter switches toggled). No animation: the window is
 	// appearing, so a resize animation would look like a glitch.
 	[self resizePanelToFitVolumeRowsAnimated: NO];
+
+	// The nib's autosaved frame ("DrivesPlanel") brings back wherever the panel
+	// ended up last time, and the resizes above grow it downwards from there,
+	// so it drifts. Center it on the first show of each launch, once it has its
+	// final size; later shows (Choose Another Disk) keep where the user put it.
+	if ( !_didCenterPanel )
+	{
+		[_volumesPanel center];
+		_didCenterPanel = YES;
+	}
+
+	[[self panel] orderFront: nil];
 }
 
 - (NSWindow*) panel
