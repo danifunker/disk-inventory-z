@@ -28,6 +28,7 @@
     unsigned long long _maxVolumeSize; // size of largest volumes
     BOOL _didSeedInitialSelection;     // first -rebuildVolumesArray seeded row 0
     NSRect _naturalFrame;              // post-nib size; restored on each -showPanel
+    BOOL _didCenterPanel;              // first -showPanel of this launch centers the panel
 
     NSPopover *_searchSettingsPopover; // gear-button popover with scan options
 }
