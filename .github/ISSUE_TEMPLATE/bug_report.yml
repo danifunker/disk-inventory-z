@@ -46,8 +46,8 @@ body:
       label: Disk Inventory Z version
       description: >
         In the menu bar, click **Disk Inventory Z → About Disk Inventory Z**.
-        The version number (e.g. 2.2.0) is shown in that window.
-      placeholder: "2.2.0"
+        The version number (e.g. 2.2.1) is shown in that window.
+      placeholder: "2.2.1"
     validations:
       required: true
 

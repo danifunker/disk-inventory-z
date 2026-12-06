@@ -1,5 +1,5 @@
 /* Localized versions of Info.plist keys */
-CFBundleGetInfoString = "Disk Inventory Z version 2.2.0, Dani Sarfati 2026";
+CFBundleGetInfoString = "Disk Inventory Z version 2.2.1, Dani Sarfati 2026";
 NSHumanReadableCopyright = "Licencia GPL";
 
 NSCalendarsUsageDescription = "Disk Inventory Z necesita acceder a los archivos de calendario para inspeccionar sus tamaños y otros atributos de archivo.\nNo se leerán datos.";
