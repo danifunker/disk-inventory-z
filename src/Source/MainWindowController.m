@@ -143,6 +143,12 @@
 											 selector: @selector(updateStatusBar)
 												 name: SelectedItemsChangedNotification
 											   object: [self document]];
+	// a selection change not made by Select Parent Folder / Step Back Down ends the walk
+	_parentWalkTrail = [[NSMutableArray alloc] init];
+	[[NSNotificationCenter defaultCenter] addObserver: self
+											 selector: @selector(selectionChangedOutsideParentWalk:)
+												 name: GlobalSelectionChangedNotification
+											   object: [self document]];
 	[self updateStatusBar];
 
 	// Stage 8.5 Wave 2: inline scan overlay (replaces the loading sheet).
@@ -875,12 +881,68 @@
     FileSystemDoc *doc = [self document];
     
     FSItem *selectedItem = [doc selectedItem];
+    if ( selectedItem == nil || [_treeMapView zoomingInProgress] )
+        return;
 
-	//don't set selection to parent if selected item is zoomed item or one of it's direct childs
+    // Walk one level up per press. The zoomed folder fills the whole treemap and has
+    // no row of its own, so once the selection reaches its direct children, zoom out
+    // instead: -zoomOut: selects the folder we were zoomed into.
+    if ( [_parentWalkTrail lastObject] != selectedItem )
+        [_parentWalkTrail setArray: @[ selectedItem ]];
+
+    _walkingParentTrail = YES;
     if ( selectedItem != [doc zoomedItem] && [selectedItem parent] != [doc zoomedItem] )
-    {
         [doc setSelectedItem: [selectedItem parent]];
+    else if ( [doc zoomedItem] != [doc rootItem] )
+        [self zoomOut: sender];
+    else
+        NSBeep();
+    _walkingParentTrail = NO;
+
+    FSItem *newSelection = [doc selectedItem];
+    if ( newSelection != nil && newSelection != selectedItem )
+        [_parentWalkTrail addObject: newSelection];
+}
+
+// Undoes Select Parent Folder one step at a time, back down to where the walk
+// started. Does nothing once it is there, or if the selection was changed otherwise.
+- (IBAction) stepBackDown:(id)sender
+{
+    FileSystemDoc *doc = [self document];
+    FSItem *selectedItem = [doc selectedItem];
+
+    if ( selectedItem == nil || [_treeMapView zoomingInProgress]
+         || [_parentWalkTrail count] < 2 || [_parentWalkTrail lastObject] != selectedItem )
+        return;
+
+    FSItem *target = [_parentWalkTrail objectAtIndex: [_parentWalkTrail count] - 2];
+
+    // the target must still be in the tree (not trashed meanwhile) and inside the zoomed folder
+    BOOL reachable = NO;
+    for ( FSItem *ancestor = [target parent]; ancestor != nil; ancestor = [ancestor parent] )
+    {
+        if ( ancestor == selectedItem )
+        {
+            reachable = YES;
+            break;
+        }
     }
+    if ( !reachable )
+    {
+        [_parentWalkTrail removeAllObjects];
+        return;
+    }
+
+    [_parentWalkTrail removeLastObject];
+    _walkingParentTrail = YES;
+    [doc setSelectedItem: target];
+    _walkingParentTrail = NO;
+}
+
+- (void) selectionChangedOutsideParentWalk: (NSNotification*) notification
+{
+    if ( !_walkingParentTrail )
+        [_parentWalkTrail removeAllObjects];
 }
 
 - (IBAction) changeSplitting:(id)sender
@@ -1080,9 +1142,17 @@
         SET_TITLE( panelHidden,
 							 @"Show Selection List", @"Hide Selection List" );
     }
+    else if ( menuAction == @selector(stepBackDown:) )
+    {
+        // kept enabled so the key press is swallowed (and does nothing) at the end of the walk
+        return selectedItem != nil && ![_treeMapView zoomingInProgress];
+    }
     else if ( menuAction == @selector(selectParentItem:) )
     {
-        return selectedItem != nil && selectedItem != [doc zoomedItem];
+        if ( selectedItem == nil || [_treeMapView zoomingInProgress] )
+            return NO;
+        return ( selectedItem != [doc zoomedItem] && [selectedItem parent] != [doc zoomedItem] )
+            || [doc zoomedItem] != [doc rootItem];
     }   
     else if ( menuAction == @selector(showInformationPanel:) )
     {
@@ -1290,6 +1360,7 @@
 
 - (void) dealloc
 {
+	[_parentWalkTrail release];
 	[_treeMapSettingsPopover release];
 	[super dealloc];
 }

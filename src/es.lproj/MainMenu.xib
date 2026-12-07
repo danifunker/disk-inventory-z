@@ -224,9 +224,22 @@ CA
                             <menuItem isSeparatorItem="YES" id="225">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>
-                            <menuItem title="Seleccionar carpeta padre" keyEquivalent="u" id="226">
+                            <menuItem title="Seleccionar carpeta padre" keyEquivalent="" id="226">
                                 <connections>
                                     <action selector="selectParentItem:" target="-1" id="227"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Seleccionar carpeta padre" hidden="YES" keyEquivalent="u" id="DIZ-parent-cmdu">
+                                <userDefinedRuntimeAttributes>
+                                    <userDefinedRuntimeAttribute type="boolean" keyPath="allowsKeyEquivalentWhenHidden" value="YES"/>
+                                </userDefinedRuntimeAttributes>
+                                <connections>
+                                    <action selector="selectParentItem:" target="-1" id="DIZ-parent-cmdu-act"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Volver a bajar" keyEquivalent="" id="DIZ-stepdown">
+                                <connections>
+                                    <action selector="stepBackDown:" target="-1" id="DIZ-stepdown-act"/>
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="240">
