@@ -519,16 +519,6 @@ NSString *TreeMapViewDidRenderNotification = @"TreeMapViewDidRender";
     [self deallocContentCache];
 }
 
-- (CGFloat) backingScaleForLayout
-{
-    if ( [NSThread isMainThread] )
-    {
-        CGFloat scale = [self convertSizeToBacking: NSMakeSize( 1, 1 )].width;
-        atomic_store( &_layoutScale, scale > 0 ? scale : 1 );
-    }
-    return atomic_load( &_layoutScale );
-}
-
 - (BOOL) backgroundRenderCancelled
 {
     return atomic_load_explicit( &_renderCancelled, memory_order_relaxed );
@@ -588,8 +578,6 @@ NSString *TreeMapViewDidRenderNotification = @"TreeMapViewDidRender";
     // come up empty until the new ones are ready.
     TMVItem *oldRoot = _rootItemRenderer;
     _rootItemRenderer = nil;
-
-    [self backingScaleForLayout];
 
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep imageRepCompatibleWithView: self] retain];
 

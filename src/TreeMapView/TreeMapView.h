@@ -33,7 +33,6 @@ extern NSString *TreeMapViewDidRenderNotification;
     _Atomic BOOL _renderCancelled;
     unsigned _renderGeneration;
     dispatch_group_t _renderGroup;
-    _Atomic CGFloat _layoutScale;
     TMVItem *_touchedRenderer;
     NSBitmapImageRep *_cachedContent;
 	id _zoomer;
@@ -53,7 +52,6 @@ extern NSString *TreeMapViewDidRenderNotification;
 - (void) detachDataSource;
 	//call when the data source and delegate are about to go away (their window closes):
 	//stops any render and forgets both, so a last redraw can't call into freed objects.
-- (CGFloat) backingScaleForLayout; //any thread
 - (void) reloadAndPerformZoomIntoItem: (NSArray*) path;
 	//before relaod, a zoom in effect is shown
 	//"path" identifies the data item in which will be zoomed;

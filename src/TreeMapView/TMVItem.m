@@ -129,12 +129,9 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
     _rect = rect;
     [_cushionRenderer setRect: rect];
     
-    //if the rect is too small, we do nothing
-    {
-        const CGFloat scale = [_view backingScaleForLayout];
-        if ( NSHeight( _rect ) / scale < 1 || NSWidth( _rect ) / scale < 1 )
-            return;
-    }
+    //no pixel of our own, so there is nothing to do
+    if ( NSIsEmptyRect( _rect ) )
+        return;
     
     if ( ![self isLeaf] )
         [self layoutChilds];
@@ -174,8 +171,8 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
 {
     NSRect rectPoints = [_view convertRectFromBackingRespectingFlipped: _rect];
     
-    //if the rect is too small, we do nothing
-    if ( NSHeight( rectPoints) < 1 || NSWidth( rectPoints ) < 1 )
+    //not drawn, so there is nothing to highlight
+    if ( NSIsEmptyRect( _rect ) )
         return;
     
     [_highlightGridColor set];
@@ -301,12 +298,9 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
     if ( [_view backgroundRenderCancelled] )
         return;
 
-    //if the rect is too small, we do nothing
-    {
-        const CGFloat scale = [_view backingScaleForLayout];
-        if ( NSHeight( _rect ) / scale < 1 || NSWidth( _rect ) / scale < 1 )
-            return;
-    }
+    //no pixel of our own, so there is nothing to do
+    if ( NSIsEmptyRect( _rect ) )
+        return;
 
     if ( parentCushion != NULL )
     {
@@ -377,7 +371,6 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
     const int parentRight = (int) /*roundf*/( horizontalRows ? NSMaxX(_rect) : NSMaxY(_rect) );
     const int parentLeft = (int) /*roundf*/( horizontalRows ? NSMinX(_rect) : NSMinY(_rect) );
 
-    const CGFloat scale = [_view backingScaleForLayout];
     const NSUInteger oldCount = [oldRenderers count];
     NSUInteger oldIndex = 0;
     NSUInteger childIndex = 0;
@@ -393,11 +386,17 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
 
         int left = parentLeft;
 
+        // The last child takes the pixels left over by rounding. Zero-sized children come last
+        // and an empty folder has nothing to draw there, so pick the last child with a size.
+        NSUInteger lastColumn = childsPerRow[row] - 1;
+        while ( lastColumn > 0 && weights[childIndex + lastColumn] == 0 && weights[childIndex] != 0 )
+            lastColumn--;
+
         for ( NSUInteger column = 0; column < childsPerRow[row]; column++, childIndex++ )
         {
             int right = left + roundf( childWidths[childIndex] * parentWidth );
             //if this is last child in the current row, make sure it's rect ends with our rect
-            if ( right > parentRight || column == childsPerRow[row] - 1 )
+            if ( right > parentRight || column >= lastColumn )
                 right = parentRight;
 
             NSRect rcChild;
@@ -420,7 +419,10 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
             if ( oldIndex < oldCount && [[oldRenderers objectAtIndex: oldIndex] item] == items[childIndex] )
                 reusable = [oldRenderers objectAtIndex: oldIndex++];
 
-            if ( NSWidth( rcChild ) / scale >= 1 && NSHeight( rcChild ) / scale >= 1 )
+            // The rects are in pixels and tile our own rect without gaps. So every child that
+            // got a pixel has to be drawn: leaving out the ones below a point (2 pixels on a
+            // Retina display) tears black holes into folders with lots of small files.
+            if ( !NSIsEmptyRect( rcChild ) )
             {
                 TMVItem *childRenderer = reusable;
                 if ( childRenderer == nil )
