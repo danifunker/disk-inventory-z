@@ -716,7 +716,8 @@
     
     FSItem *currentZoomedItem = [doc zoomedItem];
 
-    if ( currentZoomedItem != [doc rootItem] )
+    //the document doesn't zoom during a move to the trash, so there is no zoomed-out view to select in
+    if ( currentZoomedItem != [doc rootItem] && ![doc isMovingItemsToTrash] )
     {
         [doc zoomOutOneStep];
 
