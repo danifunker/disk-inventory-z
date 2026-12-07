@@ -229,6 +229,14 @@ CA
                                     <action selector="selectParentItem:" target="-1" id="227"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Seleccionar carpeta padre" hidden="YES" keyEquivalent="u" id="DIZ-parent-cmdu">
+                                <userDefinedRuntimeAttributes>
+                                    <userDefinedRuntimeAttribute type="boolean" keyPath="allowsKeyEquivalentWhenHidden" value="YES"/>
+                                </userDefinedRuntimeAttributes>
+                                <connections>
+                                    <action selector="selectParentItem:" target="-1" id="DIZ-parent-cmdu-act"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Volver a bajar" keyEquivalent="" id="DIZ-stepdown">
                                 <connections>
                                     <action selector="stepBackDown:" target="-1" id="DIZ-stepdown-act"/>
