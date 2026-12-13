@@ -490,8 +490,11 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
             width = (double) _rect.size.height / _rect.size.width;
     }
 
+    // rows[] and childsPerRow[] hold childCount entries. -calculateRow: takes at
+    // least one child per row, so rowCount can't outgrow them; the bound on
+    // rowCount backs that up, as the asserts are gone in release builds.
     NSUInteger rowCount = 0;
-    for ( NSUInteger i = 0; i < childCount; )
+    for ( NSUInteger i = 0; i < childCount && rowCount < childCount; )
     {
         NSUInteger childsUsed = 0;
         rows[rowCount] = [self calculateRow: i
@@ -541,7 +544,10 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
 
         double childWidth= childSize / mySize * rowWidth / virtualRowHeight;
 
-        if (childWidth / virtualRowHeight < minProportion)
+        // A row always takes its first child, even one that is bigger than this item
+        // (bad sizes). Stopping there would leave the row empty, and the caller would
+        // never get past this child.
+        if ( childWidth / virtualRowHeight < minProportion && i > startChildIndex )
         {
             NSAssert(i > startChildIndex, @"" ); // because width >= 1 and _minProportion < 1.
                                                  // For the first child we have:
@@ -553,7 +559,7 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
                                                  // = 1 > _minProportion.
             break;
         }
-        rowHeight = virtualRowHeight;
+        rowHeight = MIN( virtualRowHeight, 1.0 );
     }
     NSAssert(i > startChildIndex, @"row calculation aborted" );
 
@@ -564,14 +570,20 @@ typedef struct { TMVCushionRenderer **renderers; NSUInteger count, capacity; } T
     while ( i < childCount && weights[i] == 0 )
         i++;
 
+    // never an empty row (see above)
+    if ( i == startChildIndex )
+        i++;
+
     *childsUsed = i - startChildIndex;
 
 	// Rectangle(1.0 * 1.0) = mySize
 	double rowSize = mySize * rowHeight;
-	
+
     // Now as we know the rowHeight, we compute the widths of our children.
+    // (A row of zero-sized children only has nothing to share out.)
     for ( i = 0; i < *childsUsed; i++ )
-        childWidths[startChildIndex + i] = weights[startChildIndex + i] / rowSize;
+        childWidths[startChildIndex + i] = rowSize > 0 ? weights[startChildIndex + i] / rowSize
+                                                       : 1.0 / *childsUsed;
 
     return rowHeight;
 }
