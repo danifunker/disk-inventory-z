@@ -344,10 +344,15 @@ NSString * const DIXShowMountedImagesKey   = @"DIXShowMountedImages";
 			{
 				NSImage *folder = [NSImage imageWithSystemSymbolName: @"folder"
 				                            accessibilityDescription: NSLocalizedString(@"Select Folder", @"")];
+				[btn setTitle: @""];
 				[btn setImage: folder];
 				[btn setImagePosition: NSImageOnly];
-				[btn setTitle: @""];
 				[btn setToolTip: NSLocalizedString(@"Select a folder to scan", @"")];
+
+				// The nib positions the ellipsis button below the center of the box.
+				NSRect frame = [btn frame];
+				frame.origin.y = NSMidY([view bounds]) - NSHeight(frame) / 2;
+				[btn setFrameOrigin: frame.origin];
 				return YES;
 			}
 		}
