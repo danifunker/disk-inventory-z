@@ -344,10 +344,15 @@ NSString * const DIXShowMountedImagesKey   = @"DIXShowMountedImages";
 			{
 				NSImage *folder = [NSImage imageWithSystemSymbolName: @"folder"
 				                            accessibilityDescription: NSLocalizedString(@"Select Folder", @"")];
+				[btn setTitle: @""];
 				[btn setImage: folder];
 				[btn setImagePosition: NSImageOnly];
-				[btn setTitle: @""];
 				[btn setToolTip: NSLocalizedString(@"Select a folder to scan", @"")];
+
+				// The nib positions the ellipsis button below the center of the box.
+				NSRect frame = [btn frame];
+				frame.origin.y = NSMidY([view bounds]) - NSHeight(frame) / 2;
+				[btn setFrameOrigin: frame.origin];
 				return YES;
 			}
 		}
@@ -377,19 +382,11 @@ NSString * const DIXShowMountedImagesKey   = @"DIXShowMountedImages";
 	if ( content == nil || _openVolumeButton == nil )
 		return;
 
-	NSButton *folderBtn = [self findFolderButtonUnderView: content];
-	if ( folderBtn == nil )
-		return;
-
-	// Vertically align with the Open Volume button; sit horizontally in the
-	// gap between the folder picker (left) and Open Volume (right).
-	NSRect ovFrame = [content convertRect: [_openVolumeButton bounds] fromView: _openVolumeButton];
-	NSRect folderFrame = [content convertRect: [folderBtn bounds] fromView: folderBtn];
-
-	CGFloat leftEdge  = NSMaxX(folderFrame) + 4;
-	CGFloat rightEdge = NSMinX(ovFrame) - 4;
-	CGFloat gapWidth  = rightEdge - leftEdge;
-	if ( gapWidth < 24 )
+	// The folder picker sits inside a box whose width varies by localization.
+	NSView *folderGroup = [self findFolderButtonUnderView: content];
+	while ( folderGroup != nil && [folderGroup superview] != content )
+		folderGroup = [folderGroup superview];
+	if ( folderGroup == nil )
 		return;
 
 	NSButton *btn = [[NSButton alloc] initWithFrame: NSZeroRect];
@@ -403,13 +400,19 @@ NSString * const DIXShowMountedImagesKey   = @"DIXShowMountedImages";
 	[btn setTarget: self];
 	[btn setAction: @selector(showScanSettings:)];
 	[btn setToolTip: NSLocalizedString(@"Settings applied when you open a volume or folder", @"")];
-	[btn sizeToFit];
-
-	CGFloat w = fmin( NSWidth([btn frame]), gapWidth );
-	CGFloat x = leftEdge + (gapWidth - w) / 2;
-	[btn setFrame: NSMakeRect( x, NSMinY(ovFrame), w, NSHeight(ovFrame) )];
-	[btn setAutoresizingMask: NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin];
+	[btn setTranslatesAutoresizingMaskIntoConstraints: NO];
+	[btn setContentCompressionResistancePriority: NSLayoutPriorityRequired
+	                             forOrientation: NSLayoutConstraintOrientationHorizontal];
 	[content addSubview: btn];
+
+	// The panel can grow during its first layout. Keep the gaps equal as it resizes.
+	NSLayoutDimension *leadingGap = [[folderGroup trailingAnchor] anchorWithOffsetToAnchor: [btn leadingAnchor]];
+	NSLayoutDimension *trailingGap = [[btn trailingAnchor] anchorWithOffsetToAnchor: [_openVolumeButton leadingAnchor]];
+	[NSLayoutConstraint activateConstraints: @[
+		[leadingGap constraintEqualToAnchor: trailingGap],
+		[leadingGap constraintGreaterThanOrEqualToConstant: 8],
+		[[btn centerYAnchor] constraintEqualToAnchor: [_openVolumeButton centerYAnchor]],
+	]];
 	[btn release];
 }
 
