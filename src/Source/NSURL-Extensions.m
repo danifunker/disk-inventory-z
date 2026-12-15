@@ -14,7 +14,23 @@
 
 #import "NSURL-Extensions.h"
 
+#include <os/lock.h>
+
 NS_ASSUME_NONNULL_BEGIN
+
+// Guards the per-URL resource value cache (an NSMutableDictionary kept as a
+// temporary resource value of the URL). The main thread and the background tree
+// map render ask the same URLs for cached values (-isFolder, -isPackage, names)
+// at the same time; unguarded, both could mutate one dictionary at once, or each
+// create a cache for the same URL so that one of them keeps writing into the
+// dictionary the other one's -setTemporaryResourceValue: just freed.
+static os_unfair_lock g_resourceCacheLock = OS_UNFAIR_LOCK_INIT;
+
+@interface NSURL (ResourceValueCacheLocked)
+- (nullable NSMutableDictionary*) lockedResourceValueCache;
+- (nullable id) lockedCachedObjectForKey: (NSString*) key;
+- (id) lockedCacheObject: (id) value forKey: (NSString*) key;
+@end
 
 NSMutableDictionary<NSURL*, NSURL*> * g_Firmlinks = nil;
 NSString *firmlinkListFile = @"/usr/share/firmlinks";
@@ -271,10 +287,8 @@ void LoadFirmlinks()
     
     static NSString *key = @"URLFilePathKey";
 
-    NSMutableDictionary *cache = [self resourceValueCache];
-    
-    id cachedVal = [cache objectForKey:key];
-    
+    id cachedVal = [self lockedCachedObjectForKey: key];
+
     if ( cachedVal == nil )
     {
         // resource not cached, so load the resource from NSURL ...
@@ -282,11 +296,11 @@ void LoadFirmlinks()
 
         if ( cachedVal == nil )
             cachedVal = [NSNull null]; // mark resource as not present
-        
+
         // ... and cache it for next time
-        [cache setValue:cachedVal forKey:key];
+        cachedVal = [self lockedCacheObject: cachedVal forKey: key];
     }
-    
+
     return (cachedVal == (id)[NSNull null]) ? @"" : cachedVal;
 }
 
@@ -356,8 +370,6 @@ void LoadFirmlinks()
 
 - (void) cacheResourcesInArray: (NSArray<NSURLResourceKey>*) resourceKeys
 {
-    NSMutableDictionary *cache = [self resourceValueCache];
-
     for (NSString *key in resourceKeys)
     {
         id val = nil;
@@ -366,7 +378,9 @@ void LoadFirmlinks()
         if ( val == nil )
             val = (id)[NSNull null]; // mark as "resource not present"
 
-        [cache setValue: val forKey: key];
+        os_unfair_lock_lock( &g_resourceCacheLock );
+        [[self lockedResourceValueCache] setObject: val forKey: key];
+        os_unfair_lock_unlock( &g_resourceCacheLock );
     }
 }
 
@@ -385,16 +399,19 @@ void LoadFirmlinks()
 - (void) purgeResourceValueCache
 {
     static NSString* cacheKey = @"io.github.danifunker.disk-inventory-z.URLResourceValueCacheKey";
+    os_unfair_lock_lock( &g_resourceCacheLock );
     id cache = nil;
-    if ( ![self getResourceValue: &cache forKey: cacheKey error: nil] )
-        return;
-    if ( [cache isKindOfClass: [NSMutableDictionary class]] )
+    if ( [self getResourceValue: &cache forKey: cacheKey error: nil]
+         && [cache isKindOfClass: [NSMutableDictionary class]] )
         [(NSMutableDictionary*)cache removeAllObjects];
+    os_unfair_lock_unlock( &g_resourceCacheLock );
 }
 
 #pragma mark ----------------- helper functions -----------------------
 
-- (NSMutableDictionary*) resourceValueCache
+// Call with g_resourceCacheLock held. The dictionary is owned by the URL; it
+// stays alive while the lock is held, as only lock holders replace it.
+- (nullable NSMutableDictionary*) lockedResourceValueCache
 {
     // we keep the cached values in a seperate NSMutableDictionary object, as keeping them individually as "temporary resource values" (see NSURL docs) takes about 50% more memory.
     // The NSMutableDictionary is then kept as the single URL's temporary resource value.
@@ -421,24 +438,48 @@ void LoadFirmlinks()
     return cache;
 }
 
+// Returns the cached value (autoreleased, so it outlives a concurrent purge), or nil.
+- (nullable id) lockedCachedObjectForKey: (NSString*) key
+{
+    os_unfair_lock_lock( &g_resourceCacheLock );
+    id cachedVal = [[[self lockedResourceValueCache] objectForKey: key] retain];
+    os_unfair_lock_unlock( &g_resourceCacheLock );
+    return [cachedVal autorelease];
+}
+
+// Caches the value unless another thread cached one first; returns the value in the cache.
+- (id) lockedCacheObject: (id) value forKey: (NSString*) key
+{
+    os_unfair_lock_lock( &g_resourceCacheLock );
+    NSMutableDictionary *cache = [self lockedResourceValueCache];
+    id cachedVal = [cache objectForKey: key];
+    if ( cachedVal == nil )
+    {
+        cachedVal = value;
+        [cache setObject: value forKey: key];
+    }
+    [cachedVal retain];
+    os_unfair_lock_unlock( &g_resourceCacheLock );
+    return [cachedVal autorelease];
+}
+
 - (BOOL)getCachedResourceValue:(out id _Nullable * _Nonnull)value forKey:(NSURLResourceKey)key error:(out NSError ** _Nullable)error
 {
-    NSMutableDictionary *cache = [self resourceValueCache];
-    
-    id cachedVal = [cache objectForKey:key];
-    
+    id cachedVal = [self lockedCachedObjectForKey: key];
+
     if ( cachedVal == nil )
     {
         // resource not cached, so load the resource from NSURL ...
         // (return value "NO" does not mean resource is not present, but that an error occured)
+        // The lock isn't held here: this may go to the disk.
         if ( ![self getResourceValue: &cachedVal forKey: key error: error] )
             return NO;
 
         if ( cachedVal == nil )
             cachedVal = [NSNull null]; // mark resource as not present
-        
+
         // cache it for next time
-        [cache setValue:cachedVal forKey:key];
+        cachedVal = [self lockedCacheObject: cachedVal forKey: key];
     }
     
     *value = (cachedVal == [NSNull null]) ? nil : cachedVal;

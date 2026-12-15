@@ -88,9 +88,10 @@
 // everything it needs. Saves ~300-500 bytes per scanned file at peak.
 - (void) purgeResourceValueCache;
 
-- (NSMutableDictionary*_Nonnull) resourceValueCache;
-
 // get individual cached values (if not already cached they are load from NSURL)
+// The cache is shared by every thread that holds the same NSURL (the main thread
+// and the background tree map render, for one), so it is only reached through
+// these methods, which lock it.
 - (BOOL) getCachedResourceValue:(out id _Nullable * _Nonnull)value forKey:(NSURLResourceKey _Nonnull )key error:(out NSError *_Nullable* _Nullable)error;
 - (BOOL) getCachedBoolValue: (NSString * _Nonnull) ressourceName;
 - (NSString*_Nullable) getCachedStringValue: (NSString*_Nonnull) resourceName;

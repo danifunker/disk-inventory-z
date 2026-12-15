@@ -670,9 +670,11 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
                 UInt64 freeSpaceVal = freeSpace == nil ? 0 : [freeSpace unsignedLongLongValue];
 
                 //the root item must has finished calculating it's size, otherwise this doesn't work
-                size = totalSpaceVal
-                        - [[self root] sizeValue]
-                        - freeSpaceVal;
+                //The scanned files can add up to more than the used space (APFS clones are
+                //counted once per copy), so don't let the unsigned subtraction wrap around:
+                //an "other space" of ~18 EB breaks the tree map layout.
+                UInt64 accountedVal = [[self root] sizeValue] + freeSpaceVal;
+                size = totalSpaceVal > accountedVal ? totalSpaceVal - accountedVal : 0;
             }
 			break;
 	}
