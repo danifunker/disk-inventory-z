@@ -129,8 +129,10 @@ Scans use file sizes and metadata. The MCP process has no network listener,
 stored index, file-content tool or cleanup action. It returns paths, sizes
 and errors to the requesting client, which may send them to a model.
 Connect only trusted clients. The server runs with the launching user's
-macOS access and accepts any accessible directory. Protected folders may
-be skipped. The GUI checks for access before scanning protected locations
+macOS access and accepts any accessible directory. It tells macOS to
+leave cloud-only items online. If a folder cannot be enumerated, check
+the reported errors and partial results. Protected folders may be
+skipped. The GUI checks for access before scanning protected locations
 and retains its separate Finder and Trash actions.
 
 ## Building from source

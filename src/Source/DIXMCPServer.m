@@ -1,6 +1,7 @@
 // Local, read-only MCP over stdio. SPDX-License-Identifier: GPL-3.0-or-later
 #import "DIXMCPServer.h"
 #import "DIXDiskUsage.h"
+#include <sys/resource.h>
 
 static NSString *const ModernVersion = @"2026-07-28";
 
@@ -191,6 +192,13 @@ static void HandleMCPRequest(NSDictionary *request, dispatch_queue_t queue, NSMu
 
 int DIXRunMCPServer(void)
 {
+    // A client may allow cloud downloads. Scanning for local disk usage
+    // should never bring a cloud-only file or directory onto this Mac.
+    if (setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS,
+                       IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == -1) {
+        perror("Could not disable cloud downloads for the MCP server");
+        return 1;
+    }
     @autoreleasepool {
         dispatch_queue_t queue = dispatch_queue_create("disk-inventory-z.queries", DISPATCH_QUEUE_SERIAL);
         NSMutableDictionary *pending = [NSMutableDictionary dictionary];
