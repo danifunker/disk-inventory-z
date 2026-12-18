@@ -100,10 +100,36 @@ and pass `--mcp` as a separate argument in the client configuration.
   snapshots. APFS clones can share blocks, so a size is **not** an estimate
   of how much space deleting an item would free.
 
+### Estimate how much space duplicate files use
+
+Call `disk_duplicates` on a folder whose **file contents** you want compared.
+For example, to check files of 1 MiB or more in Downloads, use
+
+```json
+{"path":"~/Downloads","min_bytes":1048576,"limit":5,"timeout_seconds":45}
+```
+
+The scanner groups files by size, reads matching candidates locally and
+compares full SHA-256 digests. It never replaces or deletes files. Two
+separate 1 GiB copies can cost an extra 1 GiB. If they are already APFS
+clones, the same logical duplication may cost no additional space.
+
+* `potential_savings_bytes` estimates the private storage beyond one copy
+  of each match. `duplicate_bytes` counts logical bytes beyond one copy,
+  including data that macOS already shares.
+* `groups` ranks matches by potential savings. Each group gives the file
+  size, number of copies and up to five `examples` with paths and private
+  bytes. The first is a reference for the estimate, followed by the
+  largest private copies. Totals include groups outside the result limit.
+  Identical bytes can belong to applications or independent backups.
+* Check `partial`, `errors`, `timed_out` and `candidate_limit_skipped`.
+  No verified groups during a timeout can simply mean the directory walk
+  ran out of time. For large scans, [split the search by file size](BUILD.md#duplicate-scans).
+
 ## Scan memory and performance
 
 The GUI releases temporary scan data as it builds the editable tree. The
-MCP server keeps a 16 KiB buffer per active directory level, hardlink IDs
+`disk_usage` tool keeps a 16 KiB buffer per active directory level, hardlink IDs
 and the highest-ranked results. It builds no treemap.
 
 | Folder | Entries | Original GUI scan | Updated GUI scan | MCP query |
@@ -125,9 +151,11 @@ to compare worker counts on your own Mac.
 
 ## Privacy
 
-Scans use file sizes and metadata. The MCP process has no network listener,
-stored index, file-content tool or cleanup action. It returns paths, sizes
-and errors to the requesting client, which may send them to a model.
+The GUI scanner, `disk_overview` and `disk_usage` use metadata.
+Only `disk_duplicates` reads file contents for comparison. No file
+contents or digests are returned. The server has no network listener,
+stored index or cleanup action. It returns paths, sizes, counts and
+errors to the requesting client, which may send them to a model.
 Connect only trusted clients. The server runs with the launching user's
 macOS access and accepts any accessible directory. It tells macOS to
 leave cloud-only items online. If a folder cannot be enumerated, check

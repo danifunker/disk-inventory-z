@@ -66,6 +66,7 @@
 		DE5C0A012F00000000000003 /* DIXBulkScanner.m in Sources */ = {isa = PBXBuildFile; fileRef = DE5C0A012F00000000000001 /* DIXBulkScanner.m */; };
 		D15C0A012F00000000000053 /* DIXMCPServer.m in Sources */ = {isa = PBXBuildFile; fileRef = D15C0A012F00000000000051 /* DIXMCPServer.m */; };
 		D15C0A012F00000000000033 /* DIXDiskUsage.m in Sources */ = {isa = PBXBuildFile; fileRef = D15C0A012F00000000000031 /* DIXDiskUsage.m */; };
+		D15C0A012F00000000000073 /* DIXDuplicates.m in Sources */ = {isa = PBXBuildFile; fileRef = D15C0A012F00000000000071 /* DIXDuplicates.m */; };
 		FCCFB326097FA42B009EA2B6 /* FSItem.m in Sources */ = {isa = PBXBuildFile; fileRef = FCCFB2FE097FA42B009EA2B6 /* FSItem.m */; };
 		FCCFB327097FA42B009EA2B6 /* FileTypeColors.m in Sources */ = {isa = PBXBuildFile; fileRef = FCCFB2FF097FA42B009EA2B6 /* FileTypeColors.m */; };
 		FCCFB328097FA42B009EA2B6 /* FileSystemDoc.m in Sources */ = {isa = PBXBuildFile; fileRef = FCCFB301097FA42B009EA2B6 /* FileSystemDoc.m */; };
@@ -255,9 +256,11 @@
 		DE5C0A012F00000000000001 /* DIXBulkScanner.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXBulkScanner.m; sourceTree = "<group>"; };
 		D15C0A012F00000000000051 /* DIXMCPServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXMCPServer.m; sourceTree = "<group>"; };
 		D15C0A012F00000000000031 /* DIXDiskUsage.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXDiskUsage.m; sourceTree = "<group>"; };
+		D15C0A012F00000000000071 /* DIXDuplicates.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXDuplicates.m; sourceTree = "<group>"; };
 		DE5C0A012F00000000000002 /* DIXBulkScanner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXBulkScanner.h; sourceTree = "<group>"; };
 		D15C0A012F00000000000042 /* DIXMCPServer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXMCPServer.h; sourceTree = "<group>"; };
 		D15C0A012F00000000000022 /* DIXDiskUsage.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXDiskUsage.h; sourceTree = "<group>"; };
+		D15C0A012F00000000000072 /* DIXDuplicates.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXDuplicates.h; sourceTree = "<group>"; };
 		D15C0A012F00000000000012 /* DIXBulkReader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXBulkReader.h; sourceTree = "<group>"; };
 		FCCFB2FE097FA42B009EA2B6 /* FSItem.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = src/Source/FSItem.m; sourceTree = "<group>"; };
 		FCCFB2FF097FA42B009EA2B6 /* FileTypeColors.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = src/Source/FileTypeColors.m; sourceTree = "<group>"; };
@@ -588,10 +591,12 @@
 				DE5C0A012F00000000000002 /* DIXBulkScanner.h */,
 				D15C0A012F00000000000042 /* DIXMCPServer.h */,
 				D15C0A012F00000000000022 /* DIXDiskUsage.h */,
+				D15C0A012F00000000000072 /* DIXDuplicates.h */,
 				D15C0A012F00000000000012 /* DIXBulkReader.h */,
 				DE5C0A012F00000000000001 /* DIXBulkScanner.m */,
 				D15C0A012F00000000000051 /* DIXMCPServer.m */,
 				D15C0A012F00000000000031 /* DIXDiskUsage.m */,
+				D15C0A012F00000000000071 /* DIXDuplicates.m */,
 				FCCFB2FE097FA42B009EA2B6 /* FSItem.m */,
 				FCCFB2FF097FA42B009EA2B6 /* FileTypeColors.m */,
 				FCCFB300097FA42B009EA2B6 /* FileTypeColors.h */,
@@ -797,6 +802,7 @@
 				DE5C0A012F00000000000003 /* DIXBulkScanner.m in Sources */,
 				D15C0A012F00000000000053 /* DIXMCPServer.m in Sources */,
 				D15C0A012F00000000000033 /* DIXDiskUsage.m in Sources */,
+				D15C0A012F00000000000073 /* DIXDuplicates.m in Sources */,
 				FCCFB326097FA42B009EA2B6 /* FSItem.m in Sources */,
 				FCCFB327097FA42B009EA2B6 /* FileTypeColors.m in Sources */,
 				FCCFB328097FA42B009EA2B6 /* FileSystemDoc.m in Sources */,

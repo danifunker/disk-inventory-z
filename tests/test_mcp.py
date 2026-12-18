@@ -22,6 +22,10 @@ def call(rid, **args):
     return request("tools/call", rid, name="disk_usage", arguments=args)
 
 
+def duplicates(rid, **args):
+    return request("tools/call", rid, name="disk_duplicates", arguments=args)
+
+
 def run(*messages):
     process = subprocess.run([APP, "--mcp"], input="\n".join(messages) + "\n",
                              capture_output=True, text=True, timeout=15, check=True)
@@ -57,7 +61,7 @@ class DiskUsageTests(unittest.TestCase):
         self.assertEqual(set(replies), {0, 1, 2, "ping"})
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-11-25")
         tools = replies[1]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["disk_overview", "disk_usage"])
+        self.assertEqual([t["name"] for t in tools], ["disk_overview", "disk_usage", "disk_duplicates"])
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
         overview = result(replies[2])
         self.assertTrue(any(v["capacity_bytes"] > 0 and isinstance(v["read_only"], bool)
@@ -140,6 +144,108 @@ class DiskUsageTests(unittest.TestCase):
         self.assertEqual(data["errors"], 1)
         self.assertEqual(data["error_examples"][0]["path"], str(locked))
         self.assertEqual((data["excluded_entries"], data["logical_bytes"]), (1, 0))
+
+    def test_duplicates_need_equal_contents_and_private_bytes(self):
+        data = os.urandom(2**20)
+        (self.root / "a").write_bytes(data)
+        (self.root / "nested").mkdir()
+        (self.root / "nested" / ".b").write_bytes(data)
+        (self.root / "different").write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        (self.root / "link").symlink_to("a")
+        (self.root / "also").write_bytes(data)
+        (self.root / "hardlink").hardlink_to(self.root / "also")
+        (self.root / "empty").touch()
+        (self.root / "small").write_bytes(b"abc")
+        r = result(run(duplicates(1, path=self.path))[1])
+        self.assertFalse(r["partial"])
+        self.assertEqual(r["duplicate_groups"], 1)
+        self.assertEqual(r["skipped_hardlink_files"], 2)
+        self.assertEqual(r["skipped_symlinks"], 1)
+        group = r["groups"][0]
+        self.assertEqual(group["copies"], 2)
+        self.assertEqual({item["path"] for item in group["examples"]}, {self.path + "/a", self.path + "/nested/.b"})
+        self.assertEqual(group["file_bytes"], len(data))
+        self.assertEqual(r["duplicate_bytes"], len(data))
+        self.assertEqual(r["potential_savings_bytes"], len(data))
+        self.assertEqual((self.root / "a").read_bytes(), data)
+
+    def test_existing_clones_and_independent_copy(self):
+        a = self.root / "a"
+        data = os.urandom(2**20)
+        a.write_bytes(data)
+        subprocess.run(["/bin/cp", "-c", a, self.root / "b"], check=True)
+        args = dict(path=self.path)
+        r = result(run(duplicates(1, **args))[1])
+        self.assertEqual(r["potential_savings_bytes"], 0)
+        self.assertEqual(r["already_shared_files"], 2)
+        (self.root / "c").write_bytes(data)
+        r = result(run(duplicates(1, **args))[1])
+        self.assertEqual(r["potential_savings_bytes"], len(data))
+        self.assertEqual(r["groups"][0]["copies"], 3)
+        self.assertEqual(r["duplicate_bytes"], len(data) * 2)
+        samples = r["groups"][0]["examples"]
+        self.assertEqual(samples[0]["private_bytes"], 0)
+        self.assertEqual(samples[1], {"path": self.path + "/c", "private_bytes": len(data)})
+
+    def test_duplicate_limit_and_size_ranges(self):
+        for size in (65536, 131072):
+            data = os.urandom(size)
+            for i in range(7):
+                (self.root / f"{size}-{i}").write_bytes(data)
+        replies = run(duplicates(1, path=self.path, min_bytes=65536, limit=1),
+                      duplicates(2, path=self.path, min_bytes=65536, max_bytes=131071),
+                      duplicates(3, path=self.path))
+        r = result(replies[1])
+        self.assertEqual(r["duplicate_groups"], 2)
+        self.assertEqual(r["potential_savings_bytes"], 6 * (65536 + 131072))
+        self.assertEqual(len(r["groups"]), 1)
+        self.assertEqual(r["groups"][0]["file_bytes"], 131072)
+        self.assertLess(len(r["groups"][0]["examples"]), 7)
+        self.assertEqual(result(replies[2])["potential_savings_bytes"], 6 * 65536)
+        self.assertEqual(result(replies[3])["duplicate_groups"], 0)
+
+    def test_duplicate_errors(self):
+        bad = [dict(min_bytes=-1), dict(min_bytes=True), dict(min_bytes=0), dict(min_bytes=2.5),
+               dict(min_bytes=20, max_bytes=10), dict(rank_by="logical"), dict(delete=True)]
+        replies = run(*(duplicates(i, path=self.path, **b) for i, b in enumerate(bad)),
+                      call(10, path=self.path, min_bytes=1), duplicates(11, path=self.path))
+        for i in [*range(len(bad)), 10]:
+            self.assertTrue(replies[i]["result"]["isError"])
+        self.assertEqual(result(replies[11])["groups"], [])
+
+    def test_duplicate_sparse_and_partial(self):
+        for name in ("left", "right"):
+            with (self.root / name).open("wb") as file:
+                file.truncate(2**30)
+        locked = self.root / "no-access"
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, stat.S_IRWXU)
+        r = result(run(duplicates(1, path=self.path))[1])
+        self.assertEqual(r["skipped_special_files"], 2)
+        self.assertEqual(r["hashed_bytes"], 0)
+        self.assertEqual(r["groups"], [])
+        if not os.access(locked, os.R_OK):
+            self.assertTrue(r["partial"])
+            self.assertEqual(r["errors"], 1)
+
+    def test_changed_clone_and_cancellation(self):
+        a = self.root / "a"
+        data = os.urandom(2**20)
+        a.write_bytes(data)
+        b = self.root / "b"
+        subprocess.run(["/bin/cp", "-c", a, b], check=True)
+        with b.open("r+b") as f:
+            f.seek(70000)
+            f.write(bytes([data[70000] ^ 1]))
+        r = result(run(duplicates(1, path=self.path))[1])
+        self.assertEqual(r["duplicate_groups"], 0)
+        for i in range(1000):
+            (self.root / str(i)).touch()
+        replies = run(duplicates(1, path=self.path), request("notifications/cancelled", requestId=1),
+                      request("ping", 2), duplicates(3, path=self.path))
+        self.assertEqual(set(replies), {2, 3})
+        self.assertFalse(result(replies[3])["partial"])
 
     def test_multiple_batches_ties_and_cancellation(self):
         for i in range(1100):

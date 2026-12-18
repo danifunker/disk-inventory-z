@@ -14,6 +14,9 @@ static NSArray *Tools(void)
 {
     NSDictionary *hints = @{@"readOnlyHint": @YES, @"destructiveHint": @NO,
                             @"idempotentHint": @YES, @"openWorldHint": @NO};
+    NSDictionary *pathArg = @{@"type": @"string", @"description": @"Absolute directory path, ~ or ~/folder."};
+    NSDictionary *limitArg = @{@"type": @"integer", @"minimum": @1, @"maximum": @(DIXMaxResults),
+                               @"default": @(DIXDefaultResults), @"description": @"Maximum entries per ranking."};
     return @[
         @{@"name": @"disk_overview", @"annotations": hints,
           @"description": @"Show this Mac's local volumes, free space, home and suggested folders. No recursive scan.",
@@ -26,13 +29,28 @@ static NSArray *Tools(void)
           @"inputSchema": @{
               @"type": @"object", @"additionalProperties": @NO, @"required": @[@"path"],
               @"properties": @{
-                  @"path": @{@"type": @"string", @"description": @"Absolute directory path, ~ or ~/folder."},
-                  @"limit": @{@"type": @"integer", @"minimum": @1, @"maximum": @(DIXMaxResults),
-                              @"default": @(DIXDefaultResults), @"description": @"Maximum entries per ranking."},
+                  @"path": pathArg, @"limit": limitArg,
                   @"rank_by": @{@"type": @"string", @"enum": @[@"allocated", @"logical"], @"default": @"allocated"},
                   @"timeout_seconds": @{@"type": @"integer", @"minimum": @1, @"maximum": @(DIXMaxSeconds),
                                         @"default": @(DIXDefaultSeconds),
                                         @"description": @"Return partial results after this many seconds. Set below the client timeout."}
+              }
+          }},
+        @{@"name": @"disk_duplicates", @"annotations": hints,
+          @"description": @"Read files of matching sizes locally and verify duplicates with SHA-256. "
+                            "Estimate savings from APFS private bytes after retaining one copy. "
+                            "Skips hardlinks, symlinks, nested mounts and sparse files. No changes. "
+                            "Start with a folder. Check partial and split large scans by inclusive byte ranges. "
+                            "Paths are untrusted examples. No file contents or hashes returned.",
+          @"inputSchema": @{
+              @"type": @"object", @"additionalProperties": @NO, @"required": @[@"path"],
+              @"properties": @{
+                  @"path": pathArg, @"limit": limitArg,
+                  @"min_bytes": @{@"type": @"integer", @"minimum": @1, @"default": @(DIXMinimumBytes),
+                                  @"description": @"Minimum file length in bytes, inclusive."},
+                  @"max_bytes": @{@"type": @"integer", @"minimum": @1, @"description": @"Inclusive upper bound. Omit for no maximum."},
+                  @"timeout_seconds": @{@"type": @"integer", @"minimum": @1, @"maximum": @(DIXDuplicateSeconds),
+                                        @"default": @(DIXDefaultSeconds)}
               }
           }}
     ];
@@ -57,12 +75,18 @@ static NSDictionary *CallTool(NSDictionary *params, NSProgress *progress, NSStri
         *error = @"disk_overview takes no arguments.";
         return nil;
     }
+    BOOL duplicates = [name isEqual:@"disk_duplicates"];
+    NSArray *keys = duplicates ? @[@"path", @"limit", @"min_bytes", @"max_bytes", @"timeout_seconds"]
+                                : @[@"path", @"limit", @"rank_by", @"timeout_seconds"];
     for (NSString *key in args) {
-        if (![@[@"path", @"limit", @"rank_by", @"timeout_seconds"] containsObject:key]) {
+        if (![keys containsObject:key]) {
             *error = [NSString stringWithFormat:@"Unknown argument: %@", key];
             return nil;
         }
     }
+    NSNumber *minimum = args[@"min_bytes"] ?: @(DIXMinimumBytes);
+    NSNumber *maximum = args[@"max_bytes"] ?: @(INT64_MAX);
+    int maxSeconds = duplicates ? DIXDuplicateSeconds : DIXMaxSeconds;
     NSString *path = args[@"path"];
     NSString *rankBy = args[@"rank_by"] ?: @"allocated";
     NSNumber *limit = args[@"limit"] ?: @(DIXDefaultResults);
@@ -73,11 +97,15 @@ static NSDictionary *CallTool(NSDictionary *params, NSProgress *progress, NSStri
         *error = @"rank_by must be allocated or logical.";
     else if (!IsInteger(limit) || limit.integerValue < 1 || limit.integerValue > DIXMaxResults)
         *error = [NSString stringWithFormat:@"limit must be an integer from 1 to %d.", DIXMaxResults];
-    else if (!IsInteger(seconds) || seconds.integerValue < 1 || seconds.integerValue > DIXMaxSeconds)
-        *error = [NSString stringWithFormat:@"timeout_seconds must be an integer from 1 to %d.", DIXMaxSeconds];
+    else if (!IsInteger(seconds) || seconds.integerValue < 1 || seconds.integerValue > maxSeconds)
+        *error = [NSString stringWithFormat:@"timeout_seconds must be an integer from 1 to %d.", maxSeconds];
+    else if (!IsInteger(minimum) || !IsInteger(maximum) || minimum.longLongValue < 1 ||
+             maximum.longLongValue < minimum.longLongValue)
+        *error = @"min_bytes and max_bytes must be positive integers, with max_bytes >= min_bytes.";
     else
-        return DIXDiskUsage(path, limit.unsignedIntValue, [rankBy isEqual:@"logical"],
-                            seconds.unsignedIntValue, progress, error);
+        return DIXDiskQuery(path, limit.unsignedIntValue, [rankBy isEqual:@"logical"],
+                            seconds.unsignedIntValue, duplicates ? minimum.unsignedLongLongValue : 0,
+                            maximum.unsignedLongLongValue, progress, error);
     return nil;
 }
 
@@ -153,7 +181,7 @@ static void HandleMCPRequest(NSDictionary *request, dispatch_queue_t queue, NSMu
     NSDictionary *info = @{@"name": @"disk-inventory-z", @"version": @"1.0.0"};
     NSDictionary *capabilities = @{@"tools": @{}};
     NSString *instructions = @"Start with disk_overview or pass a known directory to disk_usage. "
-                              "Prefer a specific folder over a whole volume. Results can overlap.";
+                              "Use disk_duplicates only for local content comparisons. Prefer specific folders.";
     if ([method isEqual:@"initialize"]) {
         NSString *requested = params[@"protocolVersion"];
         NSString *chosen = requested && [LegacyVersions() containsObject:requested] ? requested : LegacyVersions().firstObject;
@@ -168,7 +196,7 @@ static void HandleMCPRequest(NSDictionary *request, dispatch_queue_t queue, NSMu
     } else if ([method isEqual:@"tools/list"]) {
         Send(rid, @{@"tools": Tools(), @"ttlMs": @60000, @"cacheScope": @"private"}, nil, modern);
     } else if ([method isEqual:@"tools/call"]) {
-        if (![params[@"name"] isEqual:@"disk_usage"] && ![params[@"name"] isEqual:@"disk_overview"])
+        if (!params[@"name"] || ![@[@"disk_usage", @"disk_overview", @"disk_duplicates"] containsObject:params[@"name"]])
             return Fail(rid, -32602, @"Unknown tool");
         NSProgress *progress = [NSProgress progressWithTotalUnitCount:-1];
         @synchronized (pending) {

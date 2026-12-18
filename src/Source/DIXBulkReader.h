@@ -19,7 +19,7 @@ typedef struct {
     fsobj_type_t objectType;
     uint32_t error, accessMask;
     uint16_t finderFlags;
-    uint64_t hardlinkInode, logicalSize, physicalSize;
+    uint64_t inode, hardlinkInode, logicalSize, physicalSize;
     bool isMountPoint, hasSizes;
 } DIXBulkEntry;
 
@@ -68,9 +68,8 @@ static inline DIXBulkEntry DIXNextBulkEntry(char **cursor)
     }
     if (returned.commonattr & ATTR_CMN_ACCESSMASK)
         DIX_READ(entry.accessMask);
-    uint64_t inode = 0;
     if (returned.commonattr & ATTR_CMN_FILEID)
-        DIX_READ(inode);
+        DIX_READ(entry.inode);
     uint32_t mountStatus = 0;
     if (returned.dirattr & ATTR_DIR_MOUNTSTATUS)
         DIX_READ(mountStatus);
@@ -79,7 +78,7 @@ static inline DIXBulkEntry DIXNextBulkEntry(char **cursor)
     if (returned.fileattr & ATTR_FILE_LINKCOUNT)
         DIX_READ(links);
     if (entry.objectType == VREG && links > 1)
-        entry.hardlinkInode = inode;
+        entry.hardlinkInode = entry.inode;
     if (returned.fileattr & ATTR_FILE_TOTALSIZE)
         DIX_READ(entry.logicalSize);
     if (returned.fileattr & ATTR_FILE_ALLOCSIZE)

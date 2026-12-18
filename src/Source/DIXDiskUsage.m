@@ -1,5 +1,6 @@
 // Streaming disk usage queries. SPDX-License-Identifier: GPL-3.0-or-later
 #import "DIXDiskUsage.h"
+#import "DIXDuplicates.h"
 #include "DIXBulkReader.h"
 #include "DIXBulkScanner.h"
 #include <fcntl.h>
@@ -51,6 +52,7 @@ typedef struct { Hit hits[DIXMaxResults]; unsigned count; } Ranking;
 typedef struct {
     char path[PATH_MAX];
     DIXInodeSet *inodes;
+    DIXDuplicates *index;
     struct attrlist attributes;
     unsigned limit;
     bool logical, stopped;
@@ -173,7 +175,7 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
                 ++q->folderCount;
                 sizes = Walk(q, child, prefix + nameLength, depth + 1);
                 close(child);
-                if (depth > 0) Rank(q, &q->folders, sizes, true);
+                if (!q->index && depth > 0) Rank(q, &q->folders, sizes, true);
             } else {
                 if (!entry.hasSizes) {
                     RecordError(q, EIO);
@@ -181,6 +183,11 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
                     continue;
                 }
                 ++q->fileCount;
+                if (q->index) {
+                    DIXDuplicatesAdd(q->index, q->path, entry.inode, sizes.logical, entry.hardlinkInode != 0);
+                    q->path[length] = 0;
+                    continue;
+                }
                 if (entry.hardlinkInode && !DIXInodeSetAdd(q->inodes, entry.hardlinkInode)) {
                     ++q->duplicates;
                     q->path[length] = 0;
@@ -188,7 +195,7 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
                 }
                 Rank(q, &q->files, sizes, false);
             }
-            if (depth == 0) Rank(q, &q->children, sizes, folder);
+            if (!q->index && depth == 0) Rank(q, &q->children, sizes, folder);
             total.allocated += sizes.allocated;
             total.logical += sizes.logical;
             q->path[length] = 0;
@@ -198,7 +205,8 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
     return total;
 }
 
-NSDictionary *DIXDiskUsage(NSString *path, unsigned limit, BOOL logical, unsigned seconds,
+NSDictionary *DIXDiskQuery(NSString *path, unsigned limit, BOOL logical, unsigned seconds,
+                           uint64_t minimum, uint64_t maximum,
                            NSProgress *progress, NSString **error)
 {
     if ([path isEqual:@"~"] || [path hasPrefix:@"~/"])
@@ -224,8 +232,19 @@ NSDictionary *DIXDiskUsage(NSString *path, unsigned limit, BOOL logical, unsigne
     Query q = {.limit = limit, .logical = logical, .progress = progress,
                .deadline = start + (uint64_t)seconds * NSEC_PER_SEC, .attributes = DIXBulkAttributes(false),
                .inodes = DIXInodeSetCreate(), .examples = [NSMutableArray array]};
+    if (minimum && !(q.index = DIXDuplicatesCreate(minimum, maximum))) {
+        DIXInodeSetFree(q.inodes);
+        close(fd);
+        *error = @"Cannot allocate duplicate index.";
+        return nil;
+    }
     size_t length = strlcpy(q.path, root, sizeof(q.path));
     Sizes total = Walk(&q, fd, length, 0);
+    NSDictionary *matches = nil;
+    if (q.index && !q.rootError)
+        matches = DIXDuplicatesFinish(q.index, fd, length == 1 ? 1 : length + 1, limit,
+                                      progress, q.deadline, q.examples, &q.errors, &q.stopped);
+    DIXDuplicatesFree(q.index);
     close(fd);
     DIXInodeSetFree(q.inodes);
     NSArray *children = TakeResults(&q.children);
@@ -235,15 +254,21 @@ NSDictionary *DIXDiskUsage(NSString *path, unsigned limit, BOOL logical, unsigne
         *error = [NSString stringWithFormat:@"Cannot enumerate %@ (%s).", path, strerror(q.rootError)];
         return nil;
     }
-    return @{
-        @"path": path, @"rank_by": logical ? @"logical" : @"allocated",
+    BOOL partial = q.errors || q.stopped || [matches[@"candidate_limit_skipped"] boolValue]
+                   || [matches[@"unknown_private_files"] boolValue];
+    NSMutableDictionary *report = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"path": path, @"files": @(q.fileCount), @"directories": @(q.folderCount),
+        @"skipped_symlinks": @(q.links), @"excluded_entries": @(q.excluded),
+        @"partial": @(partial), @"timed_out": @(q.stopped),
+        @"errors": @(q.errors), @"error_examples": q.examples,
+        @"elapsed_ms": @((clock_gettime_nsec_np(CLOCK_MONOTONIC) - start) / NSEC_PER_MSEC)
+    }];
+    [report addEntriesFromDictionary:matches ?: @{
+        @"rank_by": logical ? @"logical" : @"allocated",
         @"allocated_bytes": @(total.allocated), @"logical_bytes": @(total.logical),
         @"children": children, @"nested_directories": folders, @"largest_files": files,
-        @"files": @(q.fileCount), @"directories": @(q.folderCount), @"duplicate_hardlinks": @(q.duplicates),
-        @"skipped_symlinks": @(q.links), @"excluded_entries": @(q.excluded),
-        @"partial": (q.errors || q.stopped) ? @YES : @NO, @"timed_out": @(q.stopped),
-        @"errors": @(q.errors), @"error_examples": q.examples,
-        @"elapsed_ms": @((clock_gettime_nsec_np(CLOCK_MONOTONIC) - start) / NSEC_PER_MSEC),
+        @"duplicate_hardlinks": @(q.duplicates),
         @"note": @"Rankings overlap. Hardlinks count once per scan. Allocated bytes may include shared APFS blocks."
-    };
+    }];
+    return report;
 }

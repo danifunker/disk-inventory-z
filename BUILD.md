@@ -91,6 +91,42 @@ separate message.
 EOF
 ```
 
+### Duplicate scans
+
+`disk_duplicates` is a separate, read-only content comparison. Run this
+against a local folder to get a JSON result over stdio.
+
+```sh
+"$app/Contents/MacOS/Disk Inventory Z" --mcp <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"disk_duplicates","arguments":{"path":"~/Downloads","limit":5,"min_bytes":1048576,"timeout_seconds":45}}}
+EOF
+```
+
+- Choose a common parent for matches across directories. Files with
+  multiple hard links, child symlinks, nested mounts, zero-length files,
+  sparse files, resource forks and cloud-only placeholders are excluded.
+  The scan uses the invoking account's access. Its view can change as
+  files are written. Files that change during a read are rejected.
+- `min_bytes` defaults to 1048576. Both bounds are inclusive. Omit
+  `max_bytes` to leave the upper bound open. For large folders use
+  disjoint ranges such as 262144 through 1048575 and 1048576 upward.
+  Each call walks the directory afresh. Splitting by size preserves
+  matches across directories. Avoid adding overlapping scans.
+- The in-memory index accepts at most 1,048,576 records and 128 MiB of
+  path strings. Check `candidate_limit_skipped` for overflow. Up to four
+  workers use 256 KiB read buffers. The default time budget is 45 seconds,
+  adjustable from 1 to 7,200 for this tool. Choose a value shorter than
+  the client timeout. `walk_timed_out` means verification never started.
+- For each group the estimate retains the file with the fewest measured
+  private bytes. Unknown allocations add nothing. Check
+  `unknown_private_files` and `partial` before interpreting a zero.
+  Read-only volumes contribute no savings. APFS private bytes come from
+  `ATTR_CMNEXT_PRIVATESIZE`. Clone IDs alone cannot prove equality.
+  Scanning provides a point-in-time estimate. Verify the files and their
+  purpose before making changes and measure free space afterward.
+
 ## Project layout
 
 The Xcode target builds its sources and resources from `src/`.
