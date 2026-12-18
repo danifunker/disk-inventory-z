@@ -16,6 +16,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "DIXBulkScanner.h"
+#include "DIXBulkReader.h"
 
 #include <ctype.h>
 #include <dispatch/dispatch.h>
@@ -31,7 +32,6 @@
 #include <sys/vnode.h>
 #include <unistd.h>
 
-#define BULK_BUFFER_SIZE	(64 * 1024)
 #define ARENA_CHUNK_SIZE	(4 * 1024 * 1024)
 #define EXTENSION_CACHE_SIZE 512
 #define EXTENSION_MAX_LENGTH 24
@@ -398,17 +398,12 @@ static void *WorkerMain( void *argument )
 	@autoreleasepool
 	{
 		ExtensionCacheEntry *typeCache = calloc( EXTENSION_CACHE_SIZE, sizeof(ExtensionCacheEntry) );
-		char *buffer = malloc( BULK_BUFFER_SIZE );
+		char *buffer = malloc( DIX_BULK_BUFFER_SIZE );
 		size_t localCapacity = 1024, localCount = 0;
 		Task *local = malloc( localCapacity * sizeof(Task) );
 		unsigned directoriesSinceProgress = 0;
 
-		struct attrlist attributes = { 0 };
-		attributes.bitmapcount = ATTR_BIT_MAP_COUNT;
-		attributes.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE
-							  | ATTR_CMN_FNDRINFO | ATTR_CMN_ACCESSMASK | ATTR_CMN_FILEID;
-		attributes.dirattr = ATTR_DIR_MOUNTSTATUS;
-		attributes.fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_TOTALSIZE | ATTR_FILE_ALLOCSIZE;
+		struct attrlist attributes = DIXBulkAttributes( true );
 
 		for ( ;; )
 		{
@@ -446,7 +441,7 @@ static void *WorkerMain( void *argument )
 
 			for ( ;; )
 			{
-				int entryCount = getattrlistbulk( directory, &attributes, buffer, BULK_BUFFER_SIZE, 0 );
+				int entryCount = getattrlistbulk( directory, &attributes, buffer, DIX_BULK_BUFFER_SIZE, 0 );
 				if ( entryCount < 0 && task.depth == 0 && ( errno == ENOTSUP || errno == EINVAL ) )
 				{
 					atomic_store( &scan->unsupported, true );
@@ -458,89 +453,16 @@ static void *WorkerMain( void *argument )
 				char *entry = buffer;
 				for ( int i = 0; i < entryCount; i++ )
 				{
-					char *record = entry;
-					uint32_t length;
-					memcpy( &length, record, sizeof(length) );
-					entry += length;
-
-					// The kernel only packs what it reports in "returned".
-					char *field = record + sizeof(uint32_t);
-					attribute_set_t returned;
-					memcpy( &returned, field, sizeof(returned) );
-					field += sizeof(returned);
-
-					uint32_t entryError = 0;
-					if ( returned.commonattr & ATTR_CMN_ERROR )
-					{
-						memcpy( &entryError, field, sizeof(entryError) );
-						field += sizeof(entryError);
-					}
-					if ( entryError != 0 || !( returned.commonattr & ATTR_CMN_NAME ) )
+					DIXBulkEntry metadata = DIXNextBulkEntry( &entry );
+					if ( metadata.error || DIXSkipEntry( metadata.name, pathLength == 1 && task.path[0] == '/' ) )
 						continue;
 
-					attrreference_t nameReference;
-					memcpy( &nameReference, field, sizeof(nameReference) );
-					const char *name = field + nameReference.attr_dataoffset;
-					field += sizeof(nameReference);
-
-					fsobj_type_t objectType = VNON;
-					if ( returned.commonattr & ATTR_CMN_OBJTYPE )
-					{
-						memcpy( &objectType, field, sizeof(objectType) );
-						field += sizeof(objectType);
-					}
-					uint8_t finderInfo[32] = { 0 };
-					if ( returned.commonattr & ATTR_CMN_FNDRINFO )
-					{
-						memcpy( finderInfo, field, sizeof(finderInfo) );
-						field += sizeof(finderInfo);
-					}
-					uint32_t accessMask = 0;
-					if ( returned.commonattr & ATTR_CMN_ACCESSMASK )
-					{
-						memcpy( &accessMask, field, sizeof(accessMask) );
-						field += sizeof(accessMask);
-					}
-					uint64_t inode = 0;
-					if ( returned.commonattr & ATTR_CMN_FILEID )
-					{
-						memcpy( &inode, field, sizeof(inode) );
-						field += sizeof(inode);
-					}
-					uint32_t mountStatus = 0;
-					if ( returned.dirattr & ATTR_DIR_MOUNTSTATUS )
-					{
-						memcpy( &mountStatus, field, sizeof(mountStatus) );
-						field += sizeof(mountStatus);
-					}
-					uint32_t linkCount = 1;
-					if ( returned.fileattr & ATTR_FILE_LINKCOUNT )
-					{
-						memcpy( &linkCount, field, sizeof(linkCount) );
-						field += sizeof(linkCount);
-					}
-					uint64_t logicalSize = 0, physicalSize = 0;
-					if ( returned.fileattr & ATTR_FILE_TOTALSIZE )
-					{
-						memcpy( &logicalSize, field, sizeof(logicalSize) );
-						field += sizeof(logicalSize);
-					}
-					if ( returned.fileattr & ATTR_FILE_ALLOCSIZE )
-					{
-						memcpy( &physicalSize, field, sizeof(physicalSize) );
-						field += sizeof(physicalSize);
-					}
-
-					// .nofollow / .resolve: macOS 26 magic directories that re-expose
-					// the whole file system. /Volumes: cross-mounts the boot volume.
-					if ( name[0] == '.' && ( strcmp( name, ".nofollow" ) == 0 || strcmp( name, ".resolve" ) == 0 ) )
-						continue;
-					if ( pathLength == 1 && task.path[0] == '/' && strcmp( name, "Volumes" ) == 0 )
-						continue;
-
-					bool isFolder = objectType == VDIR;
-					bool isMountPoint = isFolder && ( mountStatus & DIR_MNTSTATUS_MNTPOINT );
-					bool isHardlink = objectType == VREG && linkCount > 1 && inode != 0;
+					const char *name = metadata.name;
+					bool isFolder = metadata.objectType == VDIR;
+					bool isMountPoint = metadata.isMountPoint;
+					bool isHardlink = metadata.hardlinkInode != 0;
+					uint64_t inode = metadata.hardlinkInode;
+					uint64_t logicalSize = metadata.logicalSize, physicalSize = metadata.physicalSize;
 					size_t nameLength = strlen( name );
 
 					if ( task.owner != NULL )
@@ -578,13 +500,13 @@ static void *WorkerMain( void *argument )
 					char *nameCopy = node->name;
 					memcpy( nameCopy, name, nameLength + 1 );
 
-					uint16_t finderFlags = (uint16_t)( ( finderInfo[8] << 8 ) | finderInfo[9] );
-					bool isExecutable = objectType == VREG && ( accessMask & 0111 ) != 0;
+					uint16_t finderFlags = metadata.finderFlags;
+					bool isExecutable = metadata.objectType == VREG && ( metadata.accessMask & 0111 ) != 0;
 					bool isFinderAlias = ( finderFlags & FINDER_FLAG_IS_ALIAS ) != 0 && !isFolder;
 					bool isPackage = false;
 					const char *uti;
 
-					if ( objectType == VLNK )
+					if ( metadata.objectType == VLNK )
 						uti = "public.symlink";
 					else
 					{
@@ -615,7 +537,7 @@ static void *WorkerMain( void *argument )
 					node->childCount = 0;
 					node->uti = uti;
 					node->kind = !isFolder ? DIXNodeFile : isPackage ? DIXNodePackage : DIXNodeFolder;
-					node->isAlias = objectType == VLNK || isFinderAlias;
+					node->isAlias = metadata.objectType == VLNK || isFinderAlias;
 					node->isHardlinkDuplicate = false;
 					atomic_init( &node->logicalSize, isHardlink ? 0 : logicalSize );
 					atomic_init( &node->physicalSize, isHardlink ? 0 : physicalSize );
