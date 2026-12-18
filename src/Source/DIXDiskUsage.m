@@ -53,6 +53,8 @@ typedef struct {
     char path[PATH_MAX];
     DIXInodeSet *inodes;
     DIXDuplicates *index;
+    const char *suffix;
+    size_t suffixLength;
     struct attrlist attributes;
     unsigned limit;
     bool logical, stopped;
@@ -184,7 +186,9 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
                 }
                 ++q->fileCount;
                 if (q->index) {
-                    DIXDuplicatesAdd(q->index, q->path, entry.inode, sizes.logical, entry.hardlinkInode != 0);
+                    if (!q->suffix || (nameLength >= q->suffixLength &&
+                        !strcasecmp(entry.name + nameLength - q->suffixLength, q->suffix)))
+                        DIXDuplicatesAdd(q->index, q->path, entry.inode, sizes.logical, entry.hardlinkInode != 0);
                     q->path[length] = 0;
                     continue;
                 }
@@ -206,7 +210,7 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
 }
 
 NSDictionary *DIXDiskQuery(NSString *path, unsigned limit, BOOL logical, unsigned seconds,
-                           uint64_t minimum, uint64_t maximum,
+                           uint64_t minimum, uint64_t maximum, NSString *suffix,
                            NSProgress *progress, NSString **error)
 {
     if ([path isEqual:@"~"] || [path hasPrefix:@"~/"])
@@ -238,6 +242,10 @@ NSDictionary *DIXDiskQuery(NSString *path, unsigned limit, BOOL logical, unsigne
         *error = @"Cannot allocate duplicate index.";
         return nil;
     }
+    if (suffix) {
+        q.suffix = suffix.fileSystemRepresentation;
+        q.suffixLength = strlen(q.suffix);
+    }
     size_t length = strlcpy(q.path, root, sizeof(q.path));
     Sizes total = Walk(&q, fd, length, 0);
     NSDictionary *matches = nil;
@@ -263,6 +271,7 @@ NSDictionary *DIXDiskQuery(NSString *path, unsigned limit, BOOL logical, unsigne
         @"errors": @(q.errors), @"error_examples": q.examples,
         @"elapsed_ms": @((clock_gettime_nsec_np(CLOCK_MONOTONIC) - start) / NSEC_PER_MSEC)
     }];
+    if (suffix) report[@"suffix"] = suffix;
     [report addEntriesFromDictionary:matches ?: @{
         @"rank_by": logical ? @"logical" : @"allocated",
         @"allocated_bytes": @(total.allocated), @"logical_bytes": @(total.logical),

@@ -213,6 +213,23 @@ class DiskUsageTests(unittest.TestCase):
             self.assertTrue(replies[i]["result"]["isError"])
         self.assertEqual(result(replies[11])["groups"], [])
 
+    def test_duplicates_by_file_suffix(self):
+        data = os.urandom(65536)
+        for name in ("local.mp4", "else.MP4", "unrelated.bin", "skip.mp4.tmp"):
+            (self.root / name).write_bytes(data)
+        replies = run(duplicates(1, path=self.path, min_bytes=1, suffix=".mp4"),
+                      duplicates(2, path=self.path, suffix=""),
+                      duplicates(3, path=self.path, suffix="folder/name"),
+                      duplicates(4, path=self.path, suffix=1),
+                      duplicates(5, path=self.path, suffix="a\0b"),
+                      call(6, path=self.path, suffix=".mp4"))
+        d = result(replies[1])
+        self.assertEqual(d["hashed_files"], 2)
+        self.assertEqual(d["groups"][0]["copies"], 2)
+        self.assertEqual(d["potential_savings_bytes"], len(data))
+        for i in range(2, 7):
+            self.assertTrue(replies[i]["result"]["isError"])
+
     def test_duplicate_sparse_and_partial(self):
         for name in ("left", "right"):
             with (self.root / name).open("wb") as file:

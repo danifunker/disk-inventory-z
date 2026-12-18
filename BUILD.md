@@ -109,6 +109,9 @@ EOF
   sparse files, resource forks and cloud-only placeholders are excluded.
   The scan uses the invoking account's access. Its view can change as
   files are written. Files that change during a read are rejected.
+- `suffix` limits comparison to a literal filename ending such as `.mp4`
+  or `.tar.gz`. ASCII letter case is ignored. The filter applies before
+  indexing and hashing. It excludes copies with a different suffix.
 - `min_bytes` defaults to 1048576. Both bounds are inclusive. Omit
   `max_bytes` to leave the upper bound open. For large folders use
   disjoint ranges such as 262144 through 1048575 and 1048576 upward.

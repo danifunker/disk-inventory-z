@@ -46,6 +46,8 @@ static NSArray *Tools(void)
               @"type": @"object", @"additionalProperties": @NO, @"required": @[@"path"],
               @"properties": @{
                   @"path": pathArg, @"limit": limitArg,
+                  @"suffix": @{@"type": @"string", @"minLength": @1,
+                               @"description": @"Optional filename ending such as .mp4. ASCII case-insensitive, no wildcards."},
                   @"min_bytes": @{@"type": @"integer", @"minimum": @1, @"default": @(DIXMinimumBytes),
                                   @"description": @"Minimum file length in bytes, inclusive."},
                   @"max_bytes": @{@"type": @"integer", @"minimum": @1, @"description": @"Inclusive upper bound. Omit for no maximum."},
@@ -76,7 +78,7 @@ static NSDictionary *CallTool(NSDictionary *params, NSProgress *progress, NSStri
         return nil;
     }
     BOOL duplicates = [name isEqual:@"disk_duplicates"];
-    NSArray *keys = duplicates ? @[@"path", @"limit", @"min_bytes", @"max_bytes", @"timeout_seconds"]
+    NSArray *keys = duplicates ? @[@"path", @"limit", @"min_bytes", @"max_bytes", @"suffix", @"timeout_seconds"]
                                 : @[@"path", @"limit", @"rank_by", @"timeout_seconds"];
     for (NSString *key in args) {
         if (![keys containsObject:key]) {
@@ -84,6 +86,7 @@ static NSDictionary *CallTool(NSDictionary *params, NSProgress *progress, NSStri
             return nil;
         }
     }
+    NSString *suffix = args[@"suffix"];
     NSNumber *minimum = args[@"min_bytes"] ?: @(DIXMinimumBytes);
     NSNumber *maximum = args[@"max_bytes"] ?: @(INT64_MAX);
     int maxSeconds = duplicates ? DIXDuplicateSeconds : DIXMaxSeconds;
@@ -99,13 +102,17 @@ static NSDictionary *CallTool(NSDictionary *params, NSProgress *progress, NSStri
         *error = [NSString stringWithFormat:@"limit must be an integer from 1 to %d.", DIXMaxResults];
     else if (!IsInteger(seconds) || seconds.integerValue < 1 || seconds.integerValue > maxSeconds)
         *error = [NSString stringWithFormat:@"timeout_seconds must be an integer from 1 to %d.", maxSeconds];
+    else if (suffix && (![suffix isKindOfClass:NSString.class] || !suffix.length ||
+                        [suffix containsString:@"/"] || [suffix rangeOfString:@"\0"].location != NSNotFound ||
+                        !suffix.fileSystemRepresentation || strlen(suffix.fileSystemRepresentation) > NAME_MAX))
+        *error = @"suffix must be a nonempty filename ending without slashes.";
     else if (!IsInteger(minimum) || !IsInteger(maximum) || minimum.longLongValue < 1 ||
              maximum.longLongValue < minimum.longLongValue)
         *error = @"min_bytes and max_bytes must be positive integers, with max_bytes >= min_bytes.";
     else
         return DIXDiskQuery(path, limit.unsignedIntValue, [rankBy isEqual:@"logical"],
                             seconds.unsignedIntValue, duplicates ? minimum.unsignedLongLongValue : 0,
-                            maximum.unsignedLongLongValue, progress, error);
+                            maximum.unsignedLongLongValue, suffix, progress, error);
     return nil;
 }
 

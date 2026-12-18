@@ -109,10 +109,12 @@ For example, to check files of 1 MiB or more in Downloads, use
 {"path":"~/Downloads","min_bytes":1048576,"limit":5,"timeout_seconds":45}
 ```
 
-The scanner groups files by size, reads matching candidates locally and
-compares full SHA-256 digests. It never replaces or deletes files. Two
-separate 1 GiB copies can cost an extra 1 GiB. If they are already APFS
-clones, the same logical duplication may cost no additional space.
+Add `"suffix":".mp4"` to restrict the search to video files with that
+extension, even if a copy was renamed. The scanner groups files by size,
+reads matching candidates locally and compares full SHA-256 digests.
+It never replaces or deletes files. Two separate 1 GiB copies can cost an
+extra 1 GiB. If they are already APFS clones, the same logical duplication
+may cost no additional space.
 
 * `potential_savings_bytes` estimates the private storage beyond one copy
   of each match. `duplicate_bytes` counts logical bytes beyond one copy,
