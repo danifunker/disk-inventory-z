@@ -23,6 +23,8 @@
 #import "FileSystemDoc.h"
 #import "FSItemIndex.h"
 
+struct SearchRequest;
+
 @interface SelectionListController : GenericArrayController
 {
 	IBOutlet NSProgressIndicator *_progressIndicator;
@@ -30,7 +32,11 @@
 	IBOutlet GenericArrayController *_kindsPopupController;
 	IBOutlet NSSearchField *_searchField;
     NSString *_serachString;
-	NSMutableDictionary *_indexes;
+	FSItemIndex *_index;			// of the files of the selected kind; nil when outdated
+	dispatch_queue_t _searchQueue;
+	struct SearchRequest *_request;	// the search that is running or about to start
+	NSArray *_foundItems;
+	BOOL _isClosing;
 	FSItemIndexType _indexToSearch;
 }
 

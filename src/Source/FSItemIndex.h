@@ -24,28 +24,37 @@ typedef enum
 	FSItemIndexAll = 0xffff
 } FSItemIndexType;
 
-//this class let search FSItems by their display names, kinds and path
-//(I implemented this with SearchKit, but it is so damn slow that I replaced it with
-//a stupid simple but still faster implementation)
+typedef struct FSItemIndexFolder FSItemIndexFolder;
+
+// Finds FSItems by name, kind and path.
+//
+// This is a snapshot of the names the scan already read, so building it costs no
+// file system access and it keeps no URLs. Create it on the main thread, where the
+// tree may change. After that it doesn't touch the tree, so it can be searched on
+// another thread (one at a time).
 @interface FSItemIndex : NSObject
 {
-	NSMutableDictionary *_displayNameIndex;
-	NSMutableDictionary *_displayFolderIndex;
-	NSDictionary *_kindStatistics;
-	
-/*	NSMutableDictionary *_indexedItems;
-	
-	SKIndexRef _kindNameIndex;
-	SKIndexRef _displayNameIndex;
-	SKSearchGroupRef _searchGroupAll;
-	*/
+	NSUInteger _itemCount;
+	FSItem **_items;			// retained
+	NSString **_names;			// retained
+	NSString **_displayNames;	// retained; nil where it can't differ from the name
+	uint32_t *_itemFolders;
+	uint32_t *_itemKinds;
+	NSMutableArray<NSString*> *_kindNames;
+
+	NSUInteger _folderCount, _folderCapacity;
+	FSItemIndexFolder *_folders;	// parents come before their children
+	CFMutableDictionaryRef _folderIndexes;	// only while building
+	NSMutableIndexSet *_localizableItems;	// not looked up yet
+	NSString *_rootPath, *_rootName;
+	NSUInteger _foldersPrepared, _itemsPrepared;
 }
 
-- (id) initWithKindStatistics: (NSDictionary*) kindStatistics;
+- (id) initWithKindStatistics: (NSArray<FileKindStatistic*>*) kindStatistics;
 
-- (void) addItem: (FSItem*) item;
-- (void) addItemsFromArray: (NSArray*) items;
-
-- (NSArray*) searchItems: (NSString*) searchString inIndex: (FSItemIndexType) indexesToSearch;
+// Returns nil if "isCancelled" returned YES (it may be asked on any thread).
+- (NSArray<FSItem*>*) searchItems: (NSString*) searchString
+						  inIndex: (FSItemIndexType) indexesToSearch
+					  isCancelled: (BOOL (^)(void)) isCancelled;
 
 @end

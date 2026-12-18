@@ -19,12 +19,37 @@
 #import "FileKindsPopupController.h"
 #import "Timing.h"
 
+#include <stdatomic.h>
+
+// Typing quickly starts one search, not one per key.
+#define SEARCH_DELAY_MILLIS 150
+
+// Shared by the main thread and the search queue. "controller" is not retained and
+// only used on the main thread; it is NULL once the result isn't wanted any more.
+typedef struct SearchRequest
+{
+	atomic_int references;
+	atomic_bool cancelled;
+	SelectionListController *controller;
+} SearchRequest;
+
+static void ReleaseRequest( SearchRequest *request )
+{
+	if ( atomic_fetch_sub( &request->references, 1 ) == 1 )
+		free( request );
+}
+
 @interface SelectionListController(Privat)
 
 - (void) windowWillClose: (NSNotification*) notification;
 
-- (NSArray*) filterItems: (NSArray*) items;
-- (FSItemIndex*) currentIndexWithItems: (NSArray*) items;
+- (BOOL) isSearching;
+- (void) startSearch;
+- (void) cancelSearch;
+- (void) performSearch;
+- (void) searchFoundItems: (NSArray*) items;
+- (NSArray*) foundItemsStillListed;
+- (void) discardIndex;
 
 - (void) startProgressAnimation;
 - (void) stopProgressAnimation;
@@ -56,8 +81,12 @@
 
 - (void) dealloc
 {
+	[self cancelSearch];
+	[self discardIndex];
+	[_foundItems release];
 	[_serachString release];
-	[_indexes release];
+	if ( _searchQueue != NULL )
+		dispatch_release( _searchQueue );
 	
 	[super dealloc];
 }
@@ -65,14 +94,6 @@
 - (FileSystemDoc*) document
 {
 	return [_windowController document];
-}
-
-- (NSArray*) arrangeObjects: (NSArray*) objects
-{
-	if ( [[self searchString] length] != 0 )
-		objects = [self filterItems: objects];
-
-	return [super arrangeObjects: objects];
 }
 
 - (void) rearrangeObjects
@@ -95,6 +116,9 @@
 	
 	if ( NSIsControllerMarker( kindStatistic ) )
 		return kindStatistic;
+	
+	if ( [self isSearching] )
+		return [self foundItemsStillListed];
 	
 	if ( [kindStatistic isAllFileKindsItem] )
 	{
@@ -133,7 +157,17 @@
 - (IBAction) search: (id) sender
 {
     [self setSearchString:[sender stringValue]];
-    [self rearrangeObjects];    
+	
+	if ( [self isSearching] )
+		[self startSearch];
+	else
+	{
+		[self cancelSearch];
+		[self discardIndex];
+		[_foundItems release];
+		_foundItems = nil;
+		[self rearrangeObjects];
+	}
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath
@@ -141,41 +175,42 @@
 						change:(NSDictionary*)change
 					   context:(void*)context
 {
+	//either the files or the selected kind changed
+	[self discardIndex];
+	
+	//until the new search is done, this shows those of the old results that are still there
 	[super observeValueForKeyPath: keyPath ofObject: object change: change context: context];
 	
-	if ( object == _kindsPopupController )
-	{
-		if ( [keyPath isEqualToString: @"arrangedObjects"] )
-			[_indexes removeAllObjects];
-	}
+	if ( [self isSearching] )
+		[self startSearch];
 }
 
 - (IBAction) searchInAll: (id) sender
 {
 	_indexToSearch = FSItemIndexAll;
-	if ( [[self searchString] length] != 0 )
-		[self rearrangeObjects];
+	if ( [self isSearching] )
+		[self startSearch];
 }
 
 - (IBAction) searchInNames: (id) sender
 {
 	_indexToSearch = FSItemIndexName;
-	if ( [[self searchString] length] != 0 )
-		[self rearrangeObjects];
+	if ( [self isSearching] )
+		[self startSearch];
 }
 
 - (IBAction) searchInKindNames: (id) sender
 {
 	_indexToSearch = FSItemIndexKind;
-	if ( [[self searchString] length] != 0 )
-		[self rearrangeObjects];
+	if ( [self isSearching] )
+		[self startSearch];
 }
 
 - (IBAction) searchInPaths: (id) sender
 {
 	_indexToSearch = FSItemIndexPath;
-	if ( [[self searchString] length] != 0 )
-		[self rearrangeObjects];
+	if ( [self isSearching] )
+		[self startSearch];
 }
 
 #pragma mark --------NSUserInterfaceValidations-----------------
@@ -214,76 +249,135 @@
 
 @implementation SelectionListController(Privat)
 
-- (FSItemIndex*) currentIndexWithItems: (NSArray*) items
+- (BOOL) isSearching
 {
-	FileKindStatistic *kindStatistic = [super collectionModel];
-	
-	if ( NSIsControllerMarker( kindStatistic ) )
-		return nil;
-	
-	//this method might get called prior to "awakeFromNib", so we need to create the Dictionary here
-	if ( _indexes == nil )
-		_indexes = [[NSMutableDictionary alloc] init];
-	
-	NSString *indexKey = [kindStatistic isAllFileKindsItem] ? @"the special index key when all files are shown" : [kindStatistic kindName];
-	
-	FSItemIndex *index = [_indexes objectForKey: indexKey];
-	if ( index == nil )
-	{
-		//get the FileKindStatistic object for the selected kind or all FileKindStatistics if "all kinds" is selected
-		//(in the kinds popup button)
-		NSDictionary *kindStatistics = [kindStatistic isAllFileKindsItem] ? [[self document] kindStatistics] :
-										[NSDictionary dictionaryWithObject: [[self document] kindStatisticForKind: [kindStatistic kindName]]
-																	forKey: [kindStatistic kindName]];
-		index = [[[FSItemIndex alloc] initWithKindStatistics: kindStatistics] autorelease];
-		[_indexes setObject: index forKey: indexKey];
-		
-		BOOL startStopPogrInd = ([items count] > 5000) && ![self progressAnimationIsRunning];
-		if ( startStopPogrInd )
-			[self startProgressAnimation];
-		
-		uint64_t startTime = getTime();
-		[index addItemsFromArray: items];
-		LOG (@"index creation:  %.2f seconds", subtractTime( getTime(), startTime ) );
-		
-		if ( startStopPogrInd )
-			[self stopProgressAnimation];
-	}
-	
-	return index;
+	return [[self searchString] length] != 0;
 }
 
-- (NSArray*) filterItems: (NSArray*) items
-{	
-	FileKindStatistic *kindStatistic = [super collectionModel];
+- (void) startSearch
+{
+	[self cancelSearch];
 	
-	if ( NSIsControllerMarker( kindStatistic ) )
-		return items;
+	if ( _isClosing )
+		return;
 	
-	//if we are only searching for kind names and we're showing files of one kind,
-	//we can take a shortcut here
-	if ( _indexToSearch == FSItemIndexKind && ![kindStatistic isAllFileKindsItem] )
-	{
-		if ( [[kindStatistic kindName] rangeOfString: [self searchString] options: NSCaseInsensitiveSearch].location != NSNotFound )
-			return items;
-		else
-			return [NSArray array];
-	}
+	if ( ![self progressAnimationIsRunning] )
+		[self startProgressAnimation];
+	
+	SearchRequest *request = calloc( 1, sizeof(SearchRequest) );
+	atomic_init( &request->references, 2 ); //_request and the block below
+	atomic_init( &request->cancelled, false );
+	request->controller = self;
+	_request = request;
+	
+	dispatch_after( dispatch_time( DISPATCH_TIME_NOW, SEARCH_DELAY_MILLIS * NSEC_PER_MSEC ), dispatch_get_main_queue(), ^{
+		[request->controller performSearch];
+		ReleaseRequest( request );
+	});
+}
 
-	//perform filterung using an index
-	FSItemIndex *index = [self currentIndexWithItems: items];
-	if ( index == nil )
-		return items;
+- (void) cancelSearch
+{
+	if ( _request == NULL )
+		return;
 	
-	uint64_t startTime = getTime();	
-	items = [index searchItems: [self searchString] inIndex: _indexToSearch];
-	LOG (@"perform search:  %.2f seconds", subtractTime( getTime(), startTime ) );
+	atomic_store( &_request->cancelled, true );
+	_request->controller = nil;
+	ReleaseRequest( _request );
+	_request = NULL;
 	
-	return 	items;
+	[self stopProgressAnimation];
+}
+
+- (void) performSearch
+{
+	FileKindStatistic *kindStatistic = [super collectionModel];
+	if ( kindStatistic == nil || NSIsControllerMarker( kindStatistic ) )
+	{
+		[self searchFoundItems: [NSArray array]];
+		return;
+	}
+	
+	if ( _index == nil )
+	{
+		uint64_t startTime = getTime();
+		_index = [[FSItemIndex alloc] initWithKindStatistics:
+					[kindStatistic isAllFileKindsItem] ? [[[self document] kindStatistics] allValues]
+													   : [NSArray arrayWithObject: kindStatistic]];
+		LOG( @"index creation:  %.2f seconds", subtractTime( getTime(), startTime ) );
+	}
+	
+	if ( _searchQueue == NULL )
+		_searchQueue = dispatch_queue_create( "io.github.danifunker.disk-inventory-z.search",
+											  dispatch_queue_attr_make_with_qos_class( DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0 ) );
+	
+	SearchRequest *request = _request;
+	atomic_fetch_add( &request->references, 1 );
+	NSString *searchString = [[self searchString] copy];
+	FSItemIndexType indexToSearch = _indexToSearch;
+	
+	//The items may have to be freed with the index, so do that on the main thread.
+	//Blocks don't retain __block variables.
+	__block FSItemIndex *index = [_index retain];
+	
+	dispatch_async( _searchQueue, ^{
+		@autoreleasepool
+		{
+			uint64_t startTime = getTime();
+			__block NSArray *items = [[index searchItems: searchString
+												 inIndex: indexToSearch
+											 isCancelled: ^{ return (BOOL) atomic_load( &request->cancelled ); }] retain];
+			LOG( @"perform search:  %.2f seconds", subtractTime( getTime(), startTime ) );
+			
+			dispatch_async( dispatch_get_main_queue(), ^{
+				if ( items != nil )
+					[request->controller searchFoundItems: items];
+				[items release];
+				[index release];
+				ReleaseRequest( request );
+			});
+		}
+	});
+	[searchString release];
+}
+
+- (void) searchFoundItems: (NSArray*) items
+{
+	[_foundItems autorelease];
+	_foundItems = [items retain];
+	
+	[self cancelSearch]; //it's done
+	[self rearrangeObjects];
+}
+
+//The files found last may have been moved to the trash, or another kind may be selected by now.
+- (NSArray*) foundItemsStillListed
+{
+	FileKindStatistic *selected = [super collectionModel];
+	BOOL allKinds = [selected isAllFileKindsItem];
+	FileSystemDoc *doc = [self document];
+	
+	NSMutableArray *items = [NSMutableArray arrayWithCapacity: [_foundItems count]];
+	for ( FSItem *item in _foundItems )
+	{
+		FileKindStatistic *statistic = allKinds ? [doc kindStatisticForKind: [item kindName]] : selected;
+		if ( [[statistic items] containsObject: item] )
+			[items addObject: item];
+	}
+	return items;
+}
+
+- (void) discardIndex
+{
+	[_index release];
+	_index = nil;
 }
 
 - (void) windowWillClose: (NSNotification*) notification
 {
+	_isClosing = YES;
+	[self cancelSearch];
+	
     [_kindsPopupController removeObserver: self forKeyPath: @"arrangedObjects"];
 
     [[NSNotificationCenter defaultCenter] removeObserver: self];
