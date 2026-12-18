@@ -15,8 +15,11 @@
 //
 
 #import <Cocoa/Cocoa.h>
+#import "DIXMCPServer.h"
 
 int main(int argc, const char *argv[])
 {
+    if (argc == 2 && strcmp(argv[1], "--mcp") == 0)
+        return DIXRunMCPServer();
     return NSApplicationMain(argc, argv);
 }

@@ -60,12 +60,40 @@ Requires macOS 13 (Ventura) or later.
 | ![Kind statistics](docs/screenshots/kind-statistics.png) | ![Disk usage pie](docs/screenshots/disk-usage-pie.png) |
 | ![Disk selection with Scan Settings](docs/screenshots/scan-settings.png) | ![Treemap zoomed in](docs/screenshots/treemap-zoom.png) |
 
+## Read-only MCP server
+
+Launch the executable with `--mcp` to use the Model Context Protocol over
+stdio without opening a window. Normal launches still open the app.
+See [build and client setup](BUILD.md#local-mcp-build).
+
+* Use **disk_overview** with no arguments for available capacity and existing
+  starting folders, including hidden caches.
+* Use **disk_usage** with a folder to find its largest immediate children,
+  nested directories and individual files. For example, pass
+  `{"path":"~/Library/Caches","limit":5}`. Pass any returned directory path
+  back to the same tool to drill down. Each call scans afresh.
+* Results include allocated and logical bytes. By default, rankings use
+  allocated bytes. Set `rank_by` to `"logical"` to rank by file length.
+  `limit` defaults to 10 and accepts 1–50 entries per list. The rankings
+  overlap. A parent already includes its descendants.
+* Check `partial`, `errors`, `error_examples` and `timed_out` before using a
+  total. A partial scan may miss the largest items. Narrow the path or raise
+  `timeout_seconds` (default 45, range 1–300) within the client's time limit.
+  This is a cooperative budget checked between directory batches.
+* The tool includes regular files inside hidden directories and packages.
+  Each hardlinked file contributes bytes at its first encountered path. It
+  excludes symlinks, special files, nested mounts, filesystem metadata and
+  snapshots. APFS clones can share blocks, so a size is **not** an estimate
+  of how much space deleting an item would free.
+
 ## Privacy
 
-Disk Inventory Z only reads file **sizes and metadata** — it never reads the
-contents of your files, and nothing leaves your Mac. When a scan includes a
-macOS privacy-protected location, the app checks access up front and skips
-the warning entirely when access is already granted.
+Scans use file sizes and metadata. The MCP process has no network listener,
+stored index, file-content tool or cleanup action. It returns paths, sizes
+and errors to the requesting client, which may send them to a model.
+Connect only trusted clients. The server runs with the launching user's
+macOS access and accepts any accessible directory. Protected folders may
+be skipped. The GUI checks for access before scanning protected locations and retains its separate Finder and Trash actions.
 
 ## Building from source
 

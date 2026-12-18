@@ -3,7 +3,7 @@
 ## Requirements
 
 - macOS 13 (Ventura) or later
-- Xcode 15.x
+- Full Xcode with a macOS SDK (local build tested on Xcode 27.0)
 
 ## Build from source
 
@@ -15,15 +15,61 @@ xcodebuild -project "Disk Inventory Z.xcodeproj" \
            -configuration Release build
 ```
 
-The build product lands at `build/Release/Disk Inventory Z.app`.
+Xcode chooses its normal DerivedData folder unless you supply one. Use
+`-configuration Debug` for debugging.
 
-For a quick debug build you can drop `-configuration Release` (the default
-is Debug, which writes to `build/Debug/`).
+## Local MCP build
+
+Use this checkout with full Xcode. The following produces an ad hoc signed
+Release app for the current Mac and runs the integration checks. Python 3.10+
+is needed only for the tests.
+
+```sh
+derived="$PWD/build/DerivedData"
+xcodebuild -project "Disk Inventory Z.xcodeproj" -scheme "Disk Inventory Z" \
+  -configuration Release -destination "platform=macOS,arch=$(uname -m)" \
+  -derivedDataPath "$derived" ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- \
+  CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
+app="$derived/Build/Products/Release/Disk Inventory Z.app"
+codesign --verify --deep --strict "$app"
+python3 tests/test_mcp.py "$app/Contents/MacOS/Disk Inventory Z" -v
+tests/build-model-scan.sh "$derived" "$PWD/build/model-scan"
+build/model-scan "$PWD/src" --check
+```
+
+### Connect an MCP client
+
+The executable in the app bundle is the stdio server. Set the command to
+its absolute path and pass `--mcp` as a separate argument. For a build
+installed in Applications, clients that use `mcpServers` accept this entry.
+
+```json
+{
+  "mcpServers": {
+    "disk_inventory": {
+      "command": "/Applications/Disk Inventory Z.app/Contents/MacOS/Disk Inventory Z",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+You can also try the built app directly, without installing it. This example
+lists the tools and scans the system utilities folder. Each line is a
+separate message.
+
+```sh
+"$app/Contents/MacOS/Disk Inventory Z" --mcp <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"disk_usage","arguments":{"path":"/System/Applications/Utilities","limit":3}}}
+EOF
+```
 
 ## Project layout
 
-Everything the Xcode target builds lives under `src/`; the repository root
-holds only docs, the project file, and CI config.
+The Xcode target builds its sources and resources from `src/`.
 
 | Path                 | Contents                                                        |
 | -------------------- | --------------------------------------------------------------- |
