@@ -121,9 +121,12 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
 {
     Sizes total = {0};
     size_t prefix = length == 1 ? 1 : length + 1;
-    char *buffer = malloc(DIX_BULK_BUFFER_SIZE);
+    // Parent buffers remain live during descent. Use a smaller batch than
+    // the GUI, whose buffer count is bounded by the number of workers.
+    enum { QueryBufferSize = 16 * 1024 };
+    char *buffer = malloc(QueryBufferSize);
     while (!ShouldStop(q)) {
-        int n = getattrlistbulk(fd, &q->attributes, buffer, DIX_BULK_BUFFER_SIZE, 0);
+        int n = getattrlistbulk(fd, &q->attributes, buffer, QueryBufferSize, 0);
         if (n <= 0) {
             if (n < 0) {
                 if (errno == EINTR) continue;

@@ -103,13 +103,13 @@ and pass `--mcp` as a separate argument in the client configuration.
 ## Scan memory and performance
 
 The GUI releases temporary scan data as it builds the editable tree. The
-MCP server keeps only the current directory stack, hardlink IDs and the
-highest-ranked results. It builds no treemap.
+MCP server keeps a 16 KiB buffer per active directory level, hardlink IDs
+and the highest-ranked results. It builds no treemap.
 
 | Folder | Entries | Original GUI scan | Updated GUI scan | MCP query |
 | --- | ---: | ---: | ---: | ---: |
-| Homebrew Cellar | 270,287 | 89.3 MiB | 57.2 MiB | 10.7 MiB |
-| uv cache | 178,484 | 63.3 MiB | 42.3 MiB | 10.2 MiB |
+| Homebrew Cellar | 270,287 | 89.3 MiB | 57.2 MiB | 9.6 MiB |
+| uv cache | 178,484 | 63.3 MiB | 42.3 MiB | 9.6 MiB |
 
 These are median peak resident memory measurements on an M1 Ultra running
 macOS 26.6.2. The GUI measurements cover the scanner and editable model
