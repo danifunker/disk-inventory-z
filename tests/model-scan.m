@@ -21,10 +21,12 @@ static void CheckTree(FSItem *item)
 {
     assert([item sizeValue] == [[item size] unsignedLongLongValue]);
     assert([[item name] length] && [[item path] length]);
+    assert([[item name] isEqual:item.fileURL.lastPathComponent] || item.isRoot);
     unsigned long long bytes = 0, last = UINT64_MAX;
     for (unsigned i = 0; i < [item childCount]; ++i) @autoreleasepool {
         FSItem *child = [item childAtIndex:i];
         assert(child.parent == item && child.sizeValue <= last);
+        assert(child.delegate == item.delegate);
         last = child.sizeValue;
         bytes += last;
         CheckTree(child);
@@ -40,6 +42,14 @@ static void CheckChanges(FSItem *root)
     CheckTree(root);
     [root recalculateSize:YES updateParent:NO];
     assert(root.sizeValue == original);
+    // Change the model URL only. No filesystem operation takes place.
+    if (root.childCount) {
+        FSItem *child = [root childAtIndex:0];
+        NSURL *url = [[child.fileURL retain] autorelease];
+        child.fileURL = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"renamed"];
+        assert([child.name isEqual:@"renamed"]);
+        child.fileURL = url;
+    }
     // Exercise insertion into a scanned folder with no child array.
     for (unsigned i = 0; i < root.childCount; ++i) {
         FSItem *folder = [root childAtIndex:i];
@@ -58,8 +68,15 @@ static void CheckChanges(FSItem *root)
 
 int main(int argc, const char **argv)
 {
-    if (argc != 2 && argc != 3) return 2;
+    BOOL check = argc == 3 && !strcmp(argv[2], "--check");
+    BOOL workers = argc == 4 && !strcmp(argv[2], "-DIXScanThreads");
+    if (argc != 2 && !check && !workers) return 2;
     @autoreleasepool {
+        // NSUserDefaults reads the same per-process override as the app.
+        if (workers) {
+            NSInteger n = [[NSUserDefaults standardUserDefaults] integerForKey:@"DIXScanThreads"];
+            if (n < 1 || n > 64 || n != atoi(argv[3])) return 2;
+        }
         FSItem *root = [[FSItem alloc] initWithPath:[NSString stringWithUTF8String:argv[1]]];
         if (![root isFolder]) return 1;
         TestOptions *options = [TestOptions new];
@@ -75,7 +92,14 @@ int main(int argc, const char **argv)
         printf("node=%zu item=%zu files=%u dirs=%u allocated=%llu peak=%ld rss=%llu seconds=%.3f\n",
                sizeof(DIXScanNode), class_getInstanceSize([FSItem class]), g_fileCount, g_folderCount,
                [root sizeValue], usage.ru_maxrss, info.resident_size, CFAbsoluteTimeGetCurrent() - start);
-        if (argc == 3 && !strcmp(argv[2], "--check")) CheckChanges(root);
+        if (check) {
+            CheckChanges(root);
+            // A cancelled scan must release all its unconsumed pages.
+            DIXScanOptions opts = {.rootPath = argv[1], .threads = 2, .lookIntoPackages = true};
+            DIXScan *scan = DIXScanStart(&opts);
+            if (!DIXScanWait(scan, 5)) DIXScanCancel(scan);
+            DIXScanFree(scan);
+        }
         [root release];
         [options release];
     }

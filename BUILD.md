@@ -37,6 +37,30 @@ tests/build-model-scan.sh "$derived" "$PWD/build/model-scan"
 build/model-scan "$PWD/src" --check
 ```
 
+### Measure scan time and peak memory
+
+`model-scan` links the Release scanner and editable file model. It includes
+package contents and measures the time to load a folder, excluding window
+creation and rendering. `peak` and `rss` are process resident bytes at the
+high-water mark and just after loading. Both are sampled before any extra
+checks. Use an unchanged folder on a local disk and compare medians after
+warming the filesystem cache. For example, from the checkout run
+
+```sh
+folder=/System/Applications
+build/model-scan "$folder" --check
+for round in 1 2 3 4 5; do
+  for n in 1 2 4 6 8; do
+    printf 'workers=%s ' "$n"
+    build/model-scan "$folder" -DIXScanThreads "$n"
+  done
+done
+```
+
+The worker override lasts for one process. Compare file counts and allocated
+bytes before interpreting timing differences. The streaming MCP query runs
+separately and does not use this worker setting.
+
 ### Connect an MCP client
 
 The executable in the app bundle is the stdio server. Set the command to
