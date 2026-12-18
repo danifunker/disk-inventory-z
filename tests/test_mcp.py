@@ -28,7 +28,7 @@ def duplicates(rid, **args):
 
 def run(*messages):
     process = subprocess.run([APP, "--mcp"], input="\n".join(messages) + "\n",
-                             capture_output=True, text=True, timeout=15, check=True)
+                             capture_output=True, text=True, timeout=45, check=True)
     replies = {}
     for line in process.stdout.splitlines():
         obj = json.loads(line)
@@ -61,7 +61,8 @@ class DiskUsageTests(unittest.TestCase):
         self.assertEqual(set(replies), {0, 1, 2, "ping"})
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-11-25")
         tools = replies[1]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["disk_overview", "disk_usage", "disk_duplicates"])
+        self.assertEqual([t["name"] for t in tools], ["disk_overview", "disk_usage", "disk_duplicates",
+                                             "disk_worktrees", "disk_growth"])
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
         overview = result(replies[2])
         self.assertTrue(any(v["capacity_bytes"] > 0 and isinstance(v["read_only"], bool)
@@ -91,6 +92,221 @@ class DiskUsageTests(unittest.TestCase):
         for rid in range(3, 13):
             self.assertIs(replies[rid]["result"]["isError"], True)
         self.assertIs(result(replies[13])["partial"], False)
+
+    def test_growth_compares_all_children_and_rolls_forward(self):
+        big = self.root / "unchanged"
+        big.write_bytes(b"a" * 32768)
+        folder = self.root / "small 🐳"
+        folder.mkdir()
+        (folder / "old").write_bytes(b"b" * 4096)
+        removed = self.root / "gone"
+        removed.write_bytes(b"x" * 8192)
+        with subprocess.Popen([APP, "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True) as server:
+            def growth(**args):
+                server.stdin.write(request("tools/call", 1, name="disk_growth",
+                                           arguments=dict(path=self.path, **args)) + "\n")
+                server.stdin.flush()
+                return result(json.loads(server.stdout.readline()))
+
+            start = growth(limit=1)
+            self.assertIs(start["partial"], False)
+            self.assertNotIn("delta_bytes", start)
+            added = self.root / "new"
+            added.write_bytes(b"y" * 4096)
+            removed.unlink()
+            (folder / "new").write_bytes(b"c" * 16384)
+            second = growth(baseline_id=start["snapshot_id"], limit=1)
+            self.assertEqual(second["increases"][0]["path"], str(folder))
+            self.assertEqual(second["increases"][0]["delta_bytes"], 16384)
+            self.assertEqual(second["decreases"][0]["delta_bytes"], -8192)
+            self.assertEqual(second["decreases"][0]["change"], "removed")
+            self.assertEqual(second["delta_bytes"], 12288)
+            again = growth(baseline_id=start["snapshot_id"])
+            self.assertEqual(again["increases"][1]["change"], "added")
+            self.assertEqual(growth(baseline_id=second["snapshot_id"])["delta_bytes"], 0)
+            server.stdin.close()
+
+    def test_growth_rejects_replaced_root_and_incomplete_walk(self):
+        child = self.root / "dir"
+        child.mkdir()
+        with subprocess.Popen([APP, "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True) as server:
+            def scan(path, **args):
+                server.stdin.write(request("tools/call", 1, name="disk_growth",
+                                           arguments=dict(path=str(path), **args)) + "\n")
+                server.stdin.flush()
+                return json.loads(server.stdout.readline())
+
+            baseline = result(scan(child))["snapshot_id"]
+            self.assertTrue(scan(self.root, baseline_id=baseline)["result"]["isError"])
+            child.rename(self.root / "old")
+            child.mkdir()
+            self.assertTrue(scan(child, baseline_id=baseline)["result"]["isError"])
+            if os.getuid():
+                child.chmod(0)
+                try:
+                    partial = result(scan(self.root))
+                    self.assertTrue(partial["partial"])
+                    self.assertNotIn("snapshot_id", partial)
+                finally:
+                    child.chmod(0o700)
+            retained = result(scan(self.root))["snapshot_id"]
+            for _ in range(7):
+                result(scan(self.root))
+            self.assertEqual(result(scan(self.root, baseline_id=retained))["delta_bytes"], 0)
+            self.assertTrue(scan(self.root, baseline_id=retained)["result"]["isError"])
+            server.stdin.close()
+
+    def test_growth_overflow_does_not_make_a_baseline(self):
+        for i in range(8193):
+            (self.root / str(i)).touch()
+        d = result(run(request("tools/call", 1, name="disk_growth", arguments={"path": self.path}))[1])
+        self.assertIs(d["partial"], True)
+        self.assertIs(d["snapshot_limit_exceeded"], True)
+        self.assertNotIn("snapshot_id", d)
+
+    def test_audit_invalid_arguments(self):
+        calls = [("disk_growth", {"baseline_id": "expired"}),
+                 ("disk_growth", {"baseline_id": 1}),
+                 ("disk_growth", {"rank_by": "logical"}),
+                 ("disk_growth", {"limit": False}),
+                 ("disk_worktrees", {"base": "--all"}),
+                 ("disk_worktrees", {"inactive_days": -1}),
+                 ("disk_worktrees", {"inactive_days": True}),
+                 ("disk_worktrees", {"offset": -1}),
+                 ("disk_worktrees", {"timeout_seconds": 0}),
+                 ("disk_worktrees", {})]
+        replies = run(*(request("tools/call", i, name=name, arguments=dict(path=self.path, **args))
+                        for i, (name, args) in enumerate(calls)), call(100, path=self.path))
+        for i in range(len(calls)):
+            self.assertTrue(replies[i]["result"]["isError"])
+        self.assertFalse(result(replies[100])["partial"])
+
+    def make_repository(self):
+        main = self.root / "main"
+        main.mkdir()
+
+        def git(path, *args):
+            subprocess.run(["/usr/bin/git", "-C", path, "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
+                            "-c", "core.hooksPath=/dev/null", *args], check=True, capture_output=True,
+                           env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+
+        git(main, "init", "-b", "main")
+        (main / "tracked").write_bytes(os.urandom(16384))
+        (main / ".gitignore").write_text("ignored\n")
+        git(main, "add", ".")
+        git(main, "commit", "-m", "root")
+        return main, git
+
+    def test_worktrees_status_size_and_ancestry(self):
+        main, git = self.make_repository()
+        clean = self.root / "space 🐳"
+        dirty = self.root / "dirty"
+        ignored = self.root / "ignored"
+        ahead = self.root / "ahead"
+        locked = self.root / "locked"
+        for p in (clean, dirty, ignored, ahead, locked):
+            git(main, "worktree", "add", "--detach", p)
+        (dirty / "unknown").write_bytes(b"x" * 65536)
+        (ignored / "ignored").write_text("keep")
+        git(ahead, "commit", "--allow-empty", "-m", "unmerged")
+        git(main, "worktree", "lock", locked)
+        index = (main / ".git" / "worktrees" / dirty.name / "index")
+        stamp = index.stat().st_mtime_ns
+        args = dict(path=str(main), base="main", inactive_days=0)
+        replies = run(*(request("tools/call", i, name="disk_worktrees", arguments={**args, **changes})
+                        for i, changes in enumerate([{}, {"limit": 1}, {"base": "missing"},
+                                                    {"inactive_days": 3}, {"path": str(clean)},
+                                                    {"offset": 1}])))
+        d = result(replies[0])
+        trees = {t["path"]: t for t in d["worktrees"]}
+        self.assertEqual(d["linked_count"], 5)
+        self.assertNotIn(str(main), trees)
+        self.assertIs(d["partial"], False)
+        self.assertIs(trees[str(clean)]["review_candidate"], True)
+        self.assertIs(trees[str(clean)]["clean"], True)
+        self.assertIs(trees[str(clean)]["merged"], True)
+        self.assertIs(trees[str(dirty)]["clean"], False)
+        self.assertFalse(trees[str(ignored)]["clean"])
+        self.assertFalse(trees[str(ahead)]["merged"])
+        self.assertTrue(trees[str(locked)]["locked"])
+        self.assertEqual(sum(t["review_candidate"] for t in trees.values()), 1)
+        self.assertGreaterEqual(trees[str(dirty)]["allocated_bytes"], 81920)
+        self.assertGreaterEqual(trees[str(dirty)]["private_bytes"], 65536)
+        self.assertEqual(result(replies[1])["worktrees"][0]["path"], str(dirty))
+        self.assertEqual(result(replies[1])["next_offset"], 1)
+        self.assertEqual(result(replies[5])["worktrees"], d["worktrees"][1:])
+        self.assertIsNone(result(replies[5])["next_offset"])
+        for i in (2, 3, 4):
+            self.assertFalse(any(t["review_candidate"] for t in result(replies[i])["worktrees"]))
+        self.assertEqual(index.stat().st_mtime_ns, stamp)
+
+    def test_worktree_pending_operation_and_removed_submodule(self):
+        main, git = self.make_repository()
+        tree = self.root / "linked"
+        head = subprocess.check_output(["/usr/bin/git", "-C", main, "rev-parse", "HEAD"], text=True).strip()
+        git(main, "update-index", "--add", "--cacheinfo", "160000," + head + ",child")
+        git(main, "commit", "-m", "add gitlink")
+        git(main, "worktree", "add", "--detach", tree)
+        git(tree, "update-index", "--force-remove", "child")
+
+        def audit():
+            return result(run(request("tools/call", 1, name="disk_worktrees",
+                                      arguments=dict(path=str(main), base="main", inactive_days=0)))[1])
+
+        self.assertIs(audit()["worktrees"][0]["clean"], False)
+        git(tree, "reset", "--hard", head)
+        git(tree, "merge", "--no-ff", "--no-commit", "main")
+        self.assertTrue((main / ".git/worktrees/linked/MERGE_HEAD").exists())
+        row = audit()["worktrees"][0]
+        self.assertIsNone(row["clean"])
+        self.assertIs(row["review_candidate"], False)
+
+    def test_worktree_split_index_is_not_refreshed(self):
+        main, git = self.make_repository()
+        tree = self.root / "split"
+        git(main, "worktree", "add", "--detach", tree)
+        git(tree, "update-index", "--split-index")
+        admin = main / ".git" / "worktrees" / "split"
+        timestamps = {p: p.stat().st_mtime_ns for p in admin.glob("sharedindex.*")}
+        self.assertTrue(timestamps)
+        d = result(run(request("tools/call", 1, name="disk_worktrees",
+                               arguments=dict(path=str(main), base="main", inactive_days=0)))[1])
+        self.assertIs(d["partial"], True)
+        self.assertIsNone(d["worktrees"][0]["clean"])
+        self.assertIs(d["worktrees"][0]["review_candidate"], False)
+        for file, timestamp in timestamps.items():
+            self.assertEqual(file.stat().st_mtime_ns, timestamp)
+
+    def test_worktree_hidden_changes_and_filters(self):
+        main, git = self.make_repository()
+        for flag in ("assume-unchanged", "skip-worktree"):
+            p = self.root / flag
+            git(main, "worktree", "add", "--detach", p)
+            git(p, "update-index", "--" + flag, "tracked")
+            (p / "tracked").write_text("locally edited")
+
+        def audit():
+            return result(run(request("tools/call", 1, name="disk_worktrees",
+                                      arguments=dict(path=str(main), base="main", inactive_days=0)))[1])
+
+        rows = audit()["worktrees"]
+        self.assertEqual(len(rows), 2)
+        for t in rows:
+            self.assertIsNot(t["clean"], True)
+            self.assertFalse(t["review_candidate"])
+        marker = self.root / "unexpected"
+        git(main, "config", "filter.test.clean", f"touch '{marker}' && cat")
+        git(main, "config", "core.fsmonitor", f"touch '{marker}'")
+        p = self.root / "filter"
+        git(main, "worktree", "add", "--detach", p)
+        (p / ".gitattributes").write_text("tracked filter=test\n")
+        (p / "tracked").write_text("changed")
+        marker.unlink(missing_ok=True)
+        self.assertFalse(any(t["review_candidate"] for t in audit()["worktrees"]))
+        self.assertFalse(marker.exists())
 
     def test_known_sizes_and_drilldown(self):
         hidden = self.root / ".hidden" / "test.app" / "Contents"

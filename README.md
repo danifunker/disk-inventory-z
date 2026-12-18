@@ -128,6 +128,45 @@ may cost no additional space.
   No verified groups during a timeout can simply mean the directory walk
   ran out of time. For large scans, [split the search by file size](BUILD.md#duplicate-scans).
 
+### See which folders grew
+
+Before a build, call `disk_growth` with `{"path":"~/Projects/example"}`
+and keep the returned `snapshot_id`. After the build, call it again in
+the same server process, passing that ID as `baseline_id`.
+
+```json
+{"path":"~/Projects/example","baseline_id":"<first snapshot_id>","limit":5}
+```
+
+`delta_bytes` is the net change in allocated bytes. `increases` and
+`decreases` rank the direct children that changed, including additions
+and removals. A formerly small folder can become the largest increase
+even if it never appeared in a previous ranking. Each complete call
+creates a fresh snapshot. The last eight live in memory until the
+server exits. A partial scan produces no snapshot or comparison.
+
+### Review linked Git worktrees
+
+Call `disk_worktrees` on a **trusted local checkout**. For example, to
+review worktrees with no observed modifications in the last seven days,
+use
+
+```json
+{"path":"~/Projects/example","base":"origin/main","inactive_days":7,"limit":10}
+```
+
+The server uses local Git to list registered checkouts, which can be
+outside the supplied folder. It reports the main checkout separately and
+ranks linked worktrees by private storage on APFS. A `review_candidate`
+requires a clean, inactive, unlocked checkout whose HEAD is an ancestor
+of the local base commit. The invoking checkout is excluded from that
+shortlist. Check for active users and processes, ignored or uncommitted
+work and a stale base before considering removal. The server never
+fetches, prunes or removes worktrees.
+
+See [comparison limits and Git checks](BUILD.md#growth-and-worktree-audits)
+for paging, incomplete results and supported checkouts.
+
 ## Scan memory and performance
 
 The GUI releases temporary scan data as it builds the editable tree. The
@@ -153,11 +192,13 @@ to compare worker counts on your own Mac.
 
 ## Privacy
 
-The GUI scanner, `disk_overview` and `disk_usage` use metadata.
-Only `disk_duplicates` reads file contents for comparison. No file
-contents or digests are returned. The server has no network listener,
-stored index or cleanup action. It returns paths, sizes, counts and
-errors to the requesting client, which may send them to a model.
+The GUI scanner, `disk_overview`, `disk_usage` and `disk_growth` use
+metadata. `disk_duplicates` hashes matching-size files locally.
+`disk_worktrees` invokes local Git, which may read tracked files to
+check their status. The server returns paths, sizes, counts, Git refs,
+commit IDs and errors to the client, which may send them to a model.
+It returns no file contents or duplicate digests. There is no network
+listener, persistent index or cleanup action.
 Connect only trusted clients. The server runs with the launching user's
 macOS access and accepts any accessible directory. It tells macOS to
 leave cloud-only items online. If a folder cannot be enumerated, check

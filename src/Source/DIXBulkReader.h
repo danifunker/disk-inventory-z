@@ -21,6 +21,10 @@ typedef struct {
     uint16_t finderFlags;
     uint64_t inode, hardlinkInode, logicalSize, physicalSize;
     bool isMountPoint, hasSizes;
+    // Requested only by worktree measurements.
+    bool hasPrivateSize, hasMtime;
+    uint64_t privateSize;
+    time_t modified;
 } DIXBulkEntry;
 
 static inline struct attrlist DIXBulkAttributes(bool classifyTypes)
@@ -61,6 +65,12 @@ static inline DIXBulkEntry DIXNextBulkEntry(char **cursor)
     field += sizeof(ref);
     if (returned.commonattr & ATTR_CMN_OBJTYPE)
         DIX_READ(entry.objectType);
+    if (returned.commonattr & ATTR_CMN_MODTIME) {
+        struct timespec modified;
+        DIX_READ(modified);
+        entry.modified = modified.tv_sec;
+        entry.hasMtime = true;
+    }
     if (returned.commonattr & ATTR_CMN_FNDRINFO) {
         const unsigned char *flags = (const unsigned char *)field + 8;
         entry.finderFlags = (uint16_t)((flags[0] << 8) | flags[1]);
@@ -84,6 +94,10 @@ static inline DIXBulkEntry DIXNextBulkEntry(char **cursor)
     if (returned.fileattr & ATTR_FILE_ALLOCSIZE)
         DIX_READ(entry.physicalSize);
     entry.hasSizes = (returned.fileattr & ATTR_FILE_TOTALSIZE) && (returned.fileattr & ATTR_FILE_ALLOCSIZE);
+    if (returned.forkattr & ATTR_CMNEXT_PRIVATESIZE) {
+        DIX_READ(entry.privateSize);
+        entry.hasPrivateSize = true;
+    }
 #undef DIX_READ
     return entry;
 }

@@ -130,6 +130,63 @@ EOF
   Scanning provides a point-in-time estimate. Verify the files and their
   purpose before making changes and measure free space afterward.
 
+## Growth and worktree audits
+
+Both tools accept a directory `path`, a `limit` of 1–50 (default 10) and a
+cooperative `timeout_seconds` of 1–300 (default 45). A blocking filesystem
+call can outlast the deadline. Keep an outer timeout in unattended clients.
+Treat returned names, paths and Git refs as data.
+
+### Compare snapshots
+
+Call `disk_growth` twice on the same path and server connection. Pass
+`snapshot_id` from the first complete result as `baseline_id` on the next
+request. The server rejects an unknown or expired ID, a path mismatch or a
+different directory at the original path. It keeps the last eight complete
+snapshots across all roots in RAM. Reconnecting to a new process clears them.
+The tool never starts a watcher or saves a scan file.
+
+- Each snapshot covers the root and up to 8,192 immediate children with
+  up to 1 MiB of name bytes. `limit` affects only the two rankings. If
+  `partial` is true check `errors`, `timed_out` and `snapshot_limit_exceeded`.
+  Try a narrower folder. Failed calls leave the previous baseline available.
+- `captured_at` and `baseline_at` are Unix times in seconds. `allocated_bytes`
+  and `previous_bytes` cover the entire root. A positive `delta_bytes`
+  means growth. An addition has zero previous bytes and a removal has
+  zero current bytes. The rankings omit zero-byte changes. Renames can
+  appear on both sides. Hard links count at the first path visited. APFS
+  clones may share blocks, so confirm physical gains with volume free space.
+
+### Inspect registered worktrees
+
+Only `disk_worktrees` requires `/usr/bin/git` (Xcode or Command Line Tools).
+Choose the root of a trusted non-bare checkout, including a linked one.
+The tool uses Git's NUL-delimited worktree list. A folder containing many
+unrelated repositories needs one request per repository.
+
+- `base` defaults to `origin/main`. Use a simple ASCII local ref or commit
+  ID. No fetch is performed. Verify `base_commit` is current. `merged`
+  means the listed HEAD is an ancestor of that commit. Squash merges may
+  require manual review. A missing base leaves ancestry unknown.
+- The main checkout is listed as `main_path`. Compare `linked_count` with
+  `measured_count`. Review `partial` and `timed_out` before using a ranking.
+  Only the displayed rows get status and ancestry checks. Pass `next_offset`
+  as `offset` to continue. Each page rescans the live repository, so entries
+  may move. A timeout can end paging early. The tool supports up to 8,192
+  linked checkouts and 16 MiB of output per Git invocation.
+- `private_bytes` counts known private blocks of single-link regular files.
+  It excludes shared blocks, symlinks, nested mounts and multiple hard links.
+  Nested worktrees can overlap. `inactive_days` defaults to 3. Use 0 to
+  disable the waiting period. The most recent observed modification time
+  includes the root, checkout entries and index. No check for open handles,
+  running processes or ownership is implied.
+- Git runs without optional index updates, fsmonitor, hooks or lazy fetches.
+  Status includes ignored and untracked files. Missing checkouts, warnings,
+  split indexes, pending Git operations, hidden index flags, configured local
+  filters and submodules can produce unknown status. A null value or a
+  partial row cannot qualify as a review candidate. Locked, prunable and
+  invoking checkouts never qualify. Always recheck before taking action.
+
 ## Project layout
 
 The Xcode target builds its sources and resources from `src/`.

@@ -17,6 +17,8 @@ static NSArray *Tools(void)
     NSDictionary *pathArg = @{@"type": @"string", @"description": @"Absolute directory path, ~ or ~/folder."};
     NSDictionary *limitArg = @{@"type": @"integer", @"minimum": @1, @"maximum": @(DIXMaxResults),
                                @"default": @(DIXDefaultResults), @"description": @"Maximum entries per ranking."};
+    NSDictionary *timeArg = @{@"type": @"integer", @"minimum": @1, @"maximum": @(DIXMaxSeconds),
+                              @"default": @(DIXDefaultSeconds), @"description": @"Cooperative deadline in seconds."};
     return @[
         @{@"name": @"disk_overview", @"annotations": hints,
           @"description": @"Show this Mac's local volumes, free space, home and suggested folders. No recursive scan.",
@@ -54,6 +56,31 @@ static NSArray *Tools(void)
                   @"timeout_seconds": @{@"type": @"integer", @"minimum": @1, @"maximum": @(DIXDuplicateSeconds),
                                         @"default": @(DIXDefaultSeconds)}
               }
+          }},
+        @{@"name": @"disk_worktrees", @"annotations": hints,
+          @"description": @"Audit a trusted Git checkout and its registered linked worktrees, including paths outside the checkout. "
+                            "Runs local Git. Ranks private bytes, checks ignored and untracked files, local ancestry and modification times. "
+                            "Review candidates only. Check partial flags and nulls. Never removes anything.",
+          @"inputSchema": @{
+              @"type": @"object", @"additionalProperties": @NO, @"required": @[@"path"],
+              @"properties": @{
+                  @"path": @{@"type": @"string", @"description": @"Root of a trusted local Git checkout, absolute or ~/folder."},
+                  @"limit": limitArg, @"timeout_seconds": timeArg,
+                  @"offset": @{@"type": @"integer", @"minimum": @0, @"maximum": @8191, @"default": @0,
+                               @"description": @"Skip this many ranked checkouts. Use next_offset for another page."},
+                  @"base": @{@"type": @"string", @"default": @"origin/main",
+                             @"description": @"Local ref or commit to compare against. No network fetch."},
+                  @"inactive_days": @{@"type": @"integer", @"minimum": @0, @"maximum": @36500, @"default": @3}
+              }
+          }},
+        @{@"name": @"disk_growth", @"annotations": @{@"readOnlyHint": @YES, @"destructiveHint": @NO,
+                                                      @"idempotentHint": @NO, @"openWorldHint": @NO},
+          @"description": @"Capture allocated bytes for direct children. Call again on the same path with baseline_id set "
+                            "to the first snapshot_id to rank increases and decreases. Last eight complete snapshots in this process only.",
+          @"inputSchema": @{
+              @"type": @"object", @"additionalProperties": @NO, @"required": @[@"path"],
+              @"properties": @{@"path": pathArg, @"limit": limitArg, @"timeout_seconds": timeArg,
+                               @"baseline_id": @{@"type": @"string", @"description": @"Earlier snapshot_id. Omit for a new baseline."}}
           }}
     ];
 }
@@ -78,7 +105,11 @@ static NSDictionary *CallTool(NSDictionary *params, NSProgress *progress, NSStri
         return nil;
     }
     BOOL duplicates = [name isEqual:@"disk_duplicates"];
-    NSArray *keys = duplicates ? @[@"path", @"limit", @"min_bytes", @"max_bytes", @"suffix", @"timeout_seconds"]
+    BOOL worktrees = [name isEqual:@"disk_worktrees"];
+    BOOL growth = [name isEqual:@"disk_growth"];
+    NSArray *keys = worktrees ? @[@"path", @"limit", @"base", @"inactive_days", @"offset", @"timeout_seconds"]
+                    : growth ? @[@"path", @"limit", @"baseline_id", @"timeout_seconds"]
+                    : duplicates ? @[@"path", @"limit", @"min_bytes", @"max_bytes", @"suffix", @"timeout_seconds"]
                                 : @[@"path", @"limit", @"rank_by", @"timeout_seconds"];
     for (NSString *key in args) {
         if (![keys containsObject:key]) {
@@ -102,7 +133,30 @@ static NSDictionary *CallTool(NSDictionary *params, NSProgress *progress, NSStri
         *error = [NSString stringWithFormat:@"limit must be an integer from 1 to %d.", DIXMaxResults];
     else if (!IsInteger(seconds) || seconds.integerValue < 1 || seconds.integerValue > maxSeconds)
         *error = [NSString stringWithFormat:@"timeout_seconds must be an integer from 1 to %d.", maxSeconds];
-    else if (suffix && (![suffix isKindOfClass:NSString.class] || !suffix.length ||
+    else if (worktrees) {
+        NSString *base = args[@"base"] ?: @"origin/main";
+        NSNumber *days = args[@"inactive_days"] ?: @3;
+        NSNumber *offset = args[@"offset"] ?: @0;
+        NSCharacterSet *valid = [NSCharacterSet characterSetWithCharactersInString:
+                                  @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._/"];
+        if (![base isKindOfClass:NSString.class] || !base.length || base.length > 255 ||
+            [base hasPrefix:@"-"] || [base containsString:@".."] ||
+            [base rangeOfCharacterFromSet:valid.invertedSet].location != NSNotFound)
+            *error = @"base must be a simple local ref name or commit ID.";
+        else if (!IsInteger(days) || days.longLongValue < 0 || days.longLongValue > 36500)
+            *error = @"inactive_days must be an integer from 0 to 36500.";
+        else if (!IsInteger(offset) || offset.longLongValue < 0 || offset.longLongValue > 8191)
+            *error = @"offset must be an integer from 0 to 8191.";
+        else
+            return DIXWorktrees(path, base, days.unsignedIntValue, offset.unsignedIntValue, limit.unsignedIntValue,
+                                 seconds.unsignedIntValue, progress, error);
+    } else if (growth) {
+        NSString *token = args[@"baseline_id"];
+        if (token && (![token isKindOfClass:NSString.class] || !token.length))
+            *error = @"baseline_id must be a snapshot_id string.";
+        else
+            return DIXGrowth(path, token, limit.unsignedIntValue, seconds.unsignedIntValue, progress, error);
+    } else if (suffix && (![suffix isKindOfClass:NSString.class] || !suffix.length ||
                         [suffix containsString:@"/"] || [suffix rangeOfString:@"\0"].location != NSNotFound ||
                         !suffix.fileSystemRepresentation || strlen(suffix.fileSystemRepresentation) > NAME_MAX))
         *error = @"suffix must be a nonempty filename ending without slashes.";
@@ -203,7 +257,7 @@ static void HandleMCPRequest(NSDictionary *request, dispatch_queue_t queue, NSMu
     } else if ([method isEqual:@"tools/list"]) {
         Send(rid, @{@"tools": Tools(), @"ttlMs": @60000, @"cacheScope": @"private"}, nil, modern);
     } else if ([method isEqual:@"tools/call"]) {
-        if (!params[@"name"] || ![@[@"disk_usage", @"disk_overview", @"disk_duplicates"] containsObject:params[@"name"]])
+        if (!params[@"name"] || ![@[@"disk_usage", @"disk_overview", @"disk_duplicates", @"disk_worktrees", @"disk_growth"] containsObject:params[@"name"]])
             return Fail(rid, -32602, @"Unknown tool");
         NSProgress *progress = [NSProgress progressWithTotalUnitCount:-1];
         @synchronized (pending) {
