@@ -42,6 +42,8 @@ Requires macOS 13 (Ventura) or later.
   packages, use physical vs. logical sizes, and how to treat creator codes.
 - **Fast scans** — folders are walked on a background engine so the window
   stays responsive, with live progress and the ability to cancel.
+- **[Read-only MCP server](#read-only-mcp-server)** — let a local client
+  find the largest folders and files without opening a window.
 
 ## Screenshots
 
@@ -62,16 +64,28 @@ Requires macOS 13 (Ventura) or later.
 
 ## Read-only MCP server
 
-Launch the executable with `--mcp` to use the Model Context Protocol over
-stdio without opening a window. Normal launches still open the app.
-See [build and client setup](BUILD.md#local-mcp-build).
+[Build the app and connect your client](BUILD.md#local-mcp-build) using the
+Model Context Protocol over stdio. The same executable opens the GUI when
+launched normally. With the build installed in Applications, use this command
+and pass `--mcp` as a separate argument in the client configuration.
 
-* Use **disk_overview** with no arguments for available capacity and existing
-  starting folders, including hidden caches.
-* Use **disk_usage** with a folder to find its largest immediate children,
-  nested directories and individual files. For example, pass
-  `{"path":"~/Library/Caches","limit":5}`. Pass any returned directory path
-  back to the same tool to drill down. Each call scans afresh.
+```sh
+"/Applications/Disk Inventory Z.app/Contents/MacOS/Disk Inventory Z" --mcp
+```
+
+### Find the largest items in your caches
+
+1. Call `disk_overview` with `{}` to see volume capacity and suggested
+   starting folders. Skip this step if you already know the path.
+2. Call `disk_usage` with `{"path":"~/Library/Caches","limit":5}`.
+   Check `children` for the largest immediate entries, `nested_directories`
+   for folders further down and `largest_files` for individual files.
+3. Pick a directory in `children` or `nested_directories`. Pass its `path`
+   back to `disk_usage` to see what accounts for its size. Each call scans
+   the selected directory afresh.
+
+### Reading the results
+
 * Results include allocated and logical bytes. By default, rankings use
   allocated bytes. Set `rank_by` to `"logical"` to rank by file length.
   `limit` defaults to 10 and accepts 1–50 entries per list. The rankings
@@ -86,6 +100,29 @@ See [build and client setup](BUILD.md#local-mcp-build).
   snapshots. APFS clones can share blocks, so a size is **not** an estimate
   of how much space deleting an item would free.
 
+## Scan memory and performance
+
+The GUI releases temporary scan data as it builds the editable tree. The
+MCP server keeps only the current directory stack, hardlink IDs and the
+highest-ranked results. It builds no treemap.
+
+| Folder | Entries | Original GUI scan | Updated GUI scan | MCP query |
+| --- | ---: | ---: | ---: | ---: |
+| Homebrew Cellar | 270,287 | 89.3 MiB | 57.2 MiB | 10.7 MiB |
+| uv cache | 178,484 | 63.3 MiB | 42.3 MiB | 10.2 MiB |
+
+These are median peak resident memory measurements on an M1 Ultra running
+macOS 26.6.2. The GUI measurements cover the scanner and editable model
+with packages expanded, excluding windows and rendering. Six runs at eight
+workers showed **33–36% lower peak memory** than the baseline
+[8c97f44](https://github.com/danifunker/disk-inventory-z/commit/8c97f44c211bbb651816a33dae1ec42752fdc526).
+The MCP column measures five fresh server processes per folder. Each
+returned the same allocated byte total as the GUI scan.
+
+More workers can slow a scan down. The best setting varied by folder.
+[Measure scan time and peak memory](BUILD.md#measure-scan-time-and-peak-memory)
+to compare worker counts on your own Mac.
+
 ## Privacy
 
 Scans use file sizes and metadata. The MCP process has no network listener,
@@ -93,7 +130,8 @@ stored index, file-content tool or cleanup action. It returns paths, sizes
 and errors to the requesting client, which may send them to a model.
 Connect only trusted clients. The server runs with the launching user's
 macOS access and accepts any accessible directory. Protected folders may
-be skipped. The GUI checks for access before scanning protected locations and retains its separate Finder and Trash actions.
+be skipped. The GUI checks for access before scanning protected locations
+and retains its separate Finder and Trash actions.
 
 ## Building from source
 
