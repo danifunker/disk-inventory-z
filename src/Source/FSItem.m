@@ -81,6 +81,16 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 
 //================ interface FSItem(Private) ======================================================
 
+// Borrow name pairs only during adoption. The scanner owns the UTF-8 bytes
+// and previously adopted items retain the strings. Bound the table even for a
+// tree of unique filenames and compare bytes on collisions.
+typedef struct { const char *bytes; NSString *string; } ScanName;
+enum { ScanNameSlots = 8192 };
+typedef struct {
+	NSMapTable *kinds;
+	ScanName names[ScanNameSlots];
+} AdoptionCache;
+
 @interface FSItem(Private)
 
 - (id) initWithURL: (NSURL*)url
@@ -104,9 +114,9 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 - (BOOL) loadUsingBulkScannerAsOpaquePackage: (BOOL) asOpaquePackage usePhysicalSize: (BOOL) usePhysicalSize;
 - (id) initWithScanNode: (DIXScanNode*) node
 				 parent: (FSItem*) parent
-				  kinds: (NSMapTable*) kinds
+				  cache: (AdoptionCache*) cache
 		usePhysicalSize: (BOOL) usePhysicalSize;
-- (void) adoptChildrenOfScanNode: (DIXScanNode*) node kinds: (NSMapTable*) kinds usePhysicalSize: (BOOL) usePhysicalSize;
+- (void) adoptChildrenOfScanNode: (DIXScanNode*) node cache: (AdoptionCache*) cache usePhysicalSize: (BOOL) usePhysicalSize;
 
 @end
 
@@ -207,7 +217,6 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 	}
 	
     [_fileURL release];
-	[_size release];
 	[_icons release];
 	[_scanName release];
 	[_kindName release];
@@ -452,6 +461,8 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 	unsigned long long myOldSize = [self sizeValue];
 
 	[newChild setParent: self];
+	if ( _childs == nil )
+		_childs = [[NSMutableArray alloc] init];
 
 	// Sorted insert by size descending. Used to call an Omni category
 	// method -insertObject:inArraySortedUsingSelector: that was removed
@@ -578,11 +589,8 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 
 - (NSNumber*) size
 {
-	if ( _size == nil )
-		//_size = [[NSNumber alloc] initWithUnsignedLongLong: [[self fileDesc] size]];
-		_size = [[NSNumber alloc] initWithUnsignedLongLong: _sizeValue];
-	
-    return _size;
+	// Most items never need a boxed size. Keep only the integer on each item.
+	return @(_sizeValue);
 }
 
 - (unsigned long long) sizeValue
@@ -1530,9 +1538,11 @@ static int BulkScannerThreadCount( NSURL *url )
 			[_childs release];
 			_childs = nil;
 
-			NSMapTable *kinds = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsOpaqueMemory | NSPointerFunctionsOpaquePersonality
+			AdoptionCache *cache = calloc( 1, sizeof(*cache) );
+			cache->kinds = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsOpaqueMemory | NSPointerFunctionsOpaquePersonality
 													  valueOptions: NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPersonality];
-			[self adoptChildrenOfScanNode: root kinds: kinds usePhysicalSize: usePhysicalSize];
+			[self adoptChildrenOfScanNode: root cache: cache usePhysicalSize: usePhysicalSize];
+			free( cache );
 			[self setSizeValue: atomic_load( usePhysicalSize ? &root->physicalSize : &root->logicalSize )];
 
 			// The scanner sorted by physical size. The items already carry their
@@ -1546,7 +1556,7 @@ static int BulkScannerThreadCount( NSURL *url )
 	return YES;
 }
 
-- (void) adoptChildrenOfScanNode: (DIXScanNode*) node kinds: (NSMapTable*) kinds usePhysicalSize: (BOOL) usePhysicalSize
+- (void) adoptChildrenOfScanNode: (DIXScanNode*) node cache: (AdoptionCache*) cache usePhysicalSize: (BOOL) usePhysicalSize
 {
 	if ( _childs == nil )
 		_childs = [[NSMutableArray alloc] initWithCapacity: node->childCount];
@@ -1555,19 +1565,19 @@ static int BulkScannerThreadCount( NSURL *url )
 	{
 		FSItem *child = [[FSItem alloc] initWithScanNode: childNode
 												  parent: self
-												   kinds: kinds
+												   cache: cache
 										 usePhysicalSize: usePhysicalSize];
 		[_childs addObject: child];
 		[child release];
 
 		if ( childNode->first != NULL )
-			[child adoptChildrenOfScanNode: childNode kinds: kinds usePhysicalSize: usePhysicalSize];
+			[child adoptChildrenOfScanNode: childNode cache: cache usePhysicalSize: usePhysicalSize];
 	}
 }
 
 - (id) initWithScanNode: (DIXScanNode*) node
 				 parent: (FSItem*) parent
-				  kinds: (NSMapTable*) kinds
+				  cache: (AdoptionCache*) cache
 		usePhysicalSize: (BOOL) usePhysicalSize
 {
 	self = [super init];
@@ -1584,18 +1594,25 @@ static int BulkScannerThreadCount( NSURL *url )
 	_scanPhysicalSize = atomic_load_explicit( &node->physicalSize, memory_order_relaxed );
 	_sizeValue = usePhysicalSize ? _scanPhysicalSize : _scanLogicalSize;
 
-	_scanName = [[NSString alloc] initWithUTF8String: node->name];
-	if ( _scanName == nil ) // not valid UTF-8
-		_scanName = [[[NSFileManager defaultManager] stringWithFileSystemRepresentation: node->name
-																				 length: strlen( node->name )] copy];
-	if ( _scanName == nil )
-		_scanName = [[NSString alloc] initWithCString: node->name encoding: NSMacOSRomanStringEncoding];
-
-	if ( _scanIsFolder )
-		_childs = [[NSMutableArray alloc] initWithCapacity: node->childCount];
+	unsigned hash = 0;
+	for ( const unsigned char *p = (const unsigned char*)node->name; *p; ++p )
+		hash = hash * 31 + *p;
+	ScanName *slot = &cache->names[hash % ScanNameSlots];
+	if ( slot->bytes && strcmp( slot->bytes, node->name ) == 0 )
+		_scanName = [slot->string retain];
+	else
+	{
+		_scanName = [[NSString alloc] initWithUTF8String: node->name];
+		if ( _scanName == nil ) // not valid UTF-8
+			_scanName = [[[NSFileManager defaultManager] stringWithFileSystemRepresentation: node->name
+									length: strlen( node->name )] copy];
+		if ( _scanName == nil )
+			_scanName = [[NSString alloc] initWithCString: node->name encoding: NSMacOSRomanStringEncoding];
+		*slot = (ScanName){ node->name, _scanName };
+	}
 
 	// One kind name per file type, no matter how many files have that type.
-	NSString *kindName = (NSString*) NSMapGet( kinds, node->uti );
+	NSString *kindName = (NSString*) NSMapGet( cache->kinds, node->uti );
 	if ( kindName == nil )
 	{
 		NSString *uti = [NSString stringWithUTF8String: node->uti];
@@ -1608,7 +1625,7 @@ static int BulkScannerThreadCount( NSURL *url )
 			CacheKindNameForUTI( uti, kindName );
 		}
 		if ( kindName != nil )
-			NSMapInsert( kinds, node->uti, kindName );
+			NSMapInsert( cache->kinds, node->uti, kindName );
 	}
 	// e.g. an unregistered type on a file that can't be asked (see -setKindStringIncludingChildren:)
 	if ( kindName == nil )
@@ -1637,20 +1654,12 @@ static int BulkScannerThreadCount( NSURL *url )
 {
 	NSParameterAssert( newSize != nil );
 	
-	if ( _size != newSize )
-	{
-		[_size release];
-		_size = [newSize retain];
-		
-		_sizeValue = [_size unsignedLongLongValue];
-	}
+	[self setSizeValue: [newSize unsignedLongLongValue]];
 }
 
 - (void) setSizeValue: (unsigned long long) newSize
 {
 	_sizeValue = newSize;
-	[_size release];
-	_size = nil;
 }
 
 - (void) childChanged: (FSItem*) child

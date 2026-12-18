@@ -32,13 +32,12 @@ typedef enum
 	NSURL *_fileURL;
     FSItem *_parent;	//only valid for non-root items
 	NSMutableDictionary *_icons; //holds icons in various sizes (see iconWithSize:)
-	FSItemType _type;
-    NSNumber *_size;
 	UInt64 _sizeValue;
     NSString *_kindName;
     //unsigned _hash;
     NSMutableArray<FSItem*> *_childs;
 	id _delegate;
+	uint8_t _type; // FSItemType, packed with the flags
 	BOOL _hardlinkDuplicate; //YES: this item is a second-or-later hardlink to an inode already counted in this scan, so its size should be charged as 0 to avoid double-counting
 
 	// Filled in by the bulk scanner. Such an item knows all of this without any

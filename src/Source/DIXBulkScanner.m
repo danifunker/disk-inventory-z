@@ -289,7 +289,6 @@ typedef struct
 struct DIXScan
 {
 	DIXScanOptions options;
-	char *rootPathCopy;
 	DIXScanNode *root;
 	bool ownsInodes;
 
@@ -576,7 +575,7 @@ static void *WorkerMain( void *argument )
 					}
 
 					DIXScanNode *node = ArenaAlloc( &worker->arena, sizeof(DIXScanNode) + nameLength + 1 );
-					char *nameCopy = (char*)(node + 1);
+					char *nameCopy = node->name;
 					memcpy( nameCopy, name, nameLength + 1 );
 
 					uint16_t finderFlags = (uint16_t)( ( finderInfo[8] << 8 ) | finderInfo[9] );
@@ -612,10 +611,8 @@ static void *WorkerMain( void *argument )
 						}
 					}
 
-					node->parent = task.directory;
 					node->first = NULL;
 					node->childCount = 0;
-					node->name = nameCopy;
 					node->uti = uti;
 					node->kind = !isFolder ? DIXNodeFile : isPackage ? DIXNodePackage : DIXNodeFolder;
 					node->isAlias = objectType == VLNK || isFinderAlias;
@@ -691,8 +688,10 @@ DIXScan *DIXScanStart( const DIXScanOptions *options )
 {
 	DIXScan *scan = calloc( 1, sizeof(DIXScan) );
 	scan->options = *options;
-	scan->rootPathCopy = strdup( options->rootPath );
-	scan->options.rootPath = scan->rootPathCopy;
+	size_t pathSize = strlen( options->rootPath ) + 1;
+	scan->root = calloc( 1, sizeof(DIXScanNode) + pathSize );
+	memcpy( scan->root->name, options->rootPath, pathSize );
+	scan->options.rootPath = scan->root->name;
 	scan->options.threads = options->threads > 0 ? options->threads : 1;
 	scan->pathLock = OS_UNFAIR_LOCK_INIT;
 	pthread_mutex_init( &scan->queueLock, NULL );
@@ -705,8 +704,6 @@ DIXScan *DIXScanStart( const DIXScanOptions *options )
 		scan->ownsInodes = true;
 	}
 
-	scan->root = calloc( 1, sizeof(DIXScanNode) );
-	scan->root->name = scan->rootPathCopy;
 	scan->root->uti = "public.folder";
 	scan->root->kind = options->rootIsOpaquePackage ? DIXNodePackage : DIXNodeFolder;
 
@@ -929,7 +926,6 @@ void DIXScanFree( DIXScan *scan )
 	free( scan->workers );
 	free( scan->root );
 	free( scan->queue );
-	free( scan->rootPathCopy );
 	if ( scan->ownsInodes )
 		DIXInodeSetFree( scan->options.inodes );
 	pthread_mutex_destroy( &scan->queueLock );

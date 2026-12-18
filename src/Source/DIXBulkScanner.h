@@ -27,14 +27,14 @@ typedef enum { DIXNodeFile = 0, DIXNodeFolder = 1, DIXNodePackage = 2 } DIXNodeK
 
 typedef struct DIXScanNode
 {
-	struct DIXScanNode *parent, *first, *next;
-	const char *name;
+	struct DIXScanNode *first, *next;
 	const char *uti;			// interned, lives for the whole process
 	_Atomic uint64_t logicalSize, physicalSize;
 	uint32_t childCount;
 	uint8_t kind;				// DIXNodeKind
 	bool isAlias;				// symlink or Finder alias
 	bool isHardlinkDuplicate;	// second-or-later link to an inode already charged
+	char name[];				// NUL-terminated, stored in the same allocation
 } DIXScanNode;
 
 // Set of inode ids that were already charged in one scan. A scan is split into
