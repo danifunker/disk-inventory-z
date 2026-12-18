@@ -76,6 +76,10 @@ bool DIXScanIsUnsupported( DIXScan *scan );
 // The returned tree is owned by the scan and freed with it.
 DIXScanNode *DIXScanFinish( DIXScan *scan );
 
+// After DIXScanFinish, detach and discard the first child once its own
+// children have been consumed. The caller must not access the child again.
+void DIXScanDiscardFirstChild( DIXScanNode *parent );
+
 void DIXScanFree( DIXScan *scan );
 
 #endif

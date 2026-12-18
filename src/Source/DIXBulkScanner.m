@@ -22,6 +22,7 @@
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/vm_param.h>
 #include <os/lock.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -29,10 +30,10 @@
 #include <string.h>
 #include <sys/attr.h>
 #include <sys/mount.h>
+#include <sys/mman.h>
 #include <sys/vnode.h>
 #include <unistd.h>
 
-#define ARENA_CHUNK_SIZE	(4 * 1024 * 1024)
 #define EXTENSION_CACHE_SIZE 512
 #define EXTENSION_MAX_LENGTH 24
 #define PROGRESS_PATH_DEPTH	4
@@ -42,37 +43,65 @@
 
 //================ arena ======================================================
 
-typedef struct ArenaChunk { struct ArenaChunk *next; } ArenaChunk;
-typedef struct { ArenaChunk *chunks; char *cursor; size_t left; } Arena;
+// Allocate on page boundaries so the page header is always reachable
+// from a node without adding a pointer to every node. After the walk,
+// FSItem consumes the tree in size order, not allocation order. Accounting
+// per page lets us release fully adopted pages as we go.
+typedef struct ArenaPage
+{
+	struct ArenaPage *next, **link;
+	size_t length, live;
+} ArenaPage;
+typedef struct { ArenaPage *pages; char *cursor; size_t left; } Arena;
 
 static void *ArenaAlloc( Arena *arena, size_t size )
 {
 	size = (size + 7) & ~(size_t)7;
 	if ( size > arena->left )
 	{
-		size_t chunkSize = size + sizeof(ArenaChunk) > ARENA_CHUNK_SIZE ? size + sizeof(ArenaChunk) : ARENA_CHUNK_SIZE;
-		ArenaChunk *chunk = malloc( chunkSize );
-		chunk->next = arena->chunks;
-		arena->chunks = chunk;
-		arena->cursor = (char*)(chunk + 1);
-		arena->left = chunkSize - sizeof(ArenaChunk);
+		// An oversized entry gets its own mapping and uses it all.
+		size_t length = MAX( vm_page_size, size + sizeof(ArenaPage) );
+		ArenaPage *page = mmap( NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0 );
+		if ( page == MAP_FAILED )
+			[NSException raise: NSMallocException format: @"Cannot allocate scan page"];
+		page->length = length;
+		page->next = arena->pages;
+		page->link = &arena->pages;
+		if ( page->next )
+			page->next->link = &page->next;
+		arena->pages = page;
+		arena->cursor = (char*)(page + 1);
+		arena->left = length - sizeof(ArenaPage);
 	}
 	void *result = arena->cursor;
 	arena->cursor += size;
 	arena->left -= size;
+	arena->pages->live++;
 	return result;
+}
+
+static void ReleasePage( ArenaPage *page )
+{
+	*page->link = page->next;
+	if ( page->next )
+		page->next->link = page->link;
+	munmap( page, page->length );
 }
 
 static void ArenaFree( Arena *arena )
 {
-	ArenaChunk *chunk = arena->chunks;
-	while ( chunk != NULL )
-	{
-		ArenaChunk *next = chunk->next;
-		free( chunk );
-		chunk = next;
-	}
-	memset( arena, 0, sizeof(*arena) );
+	while ( arena->pages )
+		ReleasePage( arena->pages );
+}
+
+void DIXScanDiscardFirstChild( DIXScanNode *parent )
+{
+	DIXScanNode *child = parent->first;
+	parent->first = child->next;
+	parent->childCount--;
+	ArenaPage *page = (ArenaPage *)trunc_page( (uintptr_t)child );
+	if ( --page->live == 0 )
+		ReleasePage( page );
 }
 
 //================ inode set ==================================================

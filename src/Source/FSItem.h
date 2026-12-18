@@ -29,19 +29,17 @@ typedef enum
 } FSItemType;
 
 @interface FSItem : NSObject <NSPasteboardItemDataProvider> {
-	NSURL *_fileURL;
+	struct FSItemDetails *_details;
     FSItem *_parent;	//only valid for non-root items
-	NSMutableDictionary *_icons; //holds icons in various sizes (see iconWithSize:)
 	UInt64 _sizeValue;
     NSString *_kindName;
     //unsigned _hash;
     NSMutableArray<FSItem*> *_childs;
-	id _delegate;
 	uint8_t _type; // FSItemType, packed with the flags
 	BOOL _hardlinkDuplicate; //YES: this item is a second-or-later hardlink to an inode already counted in this scan, so its size should be charged as 0 to avoid double-counting
 
 	// Filled in by the bulk scanner. Such an item knows all of this without any
-	// file system access and has no _fileURL until something asks for it.
+	// file system access and has no URL until something asks for it.
 	BOOL _hasScanInfo;
 	BOOL _scanIsFolder, _scanIsPackage, _scanIsAlias;
 	BOOL _scanIsOpaquePackage;	// a package the scanner summed up without creating children

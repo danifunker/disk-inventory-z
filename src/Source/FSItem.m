@@ -81,10 +81,16 @@ NSString* FSItemLoadingFailedException = @"FSItemLoadingFailedException";
 
 //================ interface FSItem(Private) ======================================================
 
-// Borrow name pairs only during adoption. The scanner owns the UTF-8 bytes
-// and previously adopted items retain the strings. Bound the table even for a
-// tree of unique filenames and compare bytes on collisions.
-typedef struct { const char *bytes; NSString *string; } ScanName;
+// Only roots need delegates. Most scanned items never need a URL or icons.
+typedef struct FSItemDetails {
+	NSURL *url;
+	NSMutableDictionary *icons;
+	id delegate; // not retained
+} FSItemDetails;
+
+// Previously adopted items retain their names until adoption finishes.
+// Bound the cache even when every filename is unique.
+typedef struct { char bytes[48]; NSString *string; } ScanName;
 enum { ScanNameSlots = 8192 };
 typedef struct {
 	NSMapTable *kinds;
@@ -141,6 +147,13 @@ typedef struct {
 	os_unfair_lock_unlock(&g_seenHardlinkInodesLock);
 }
 
+- (FSItemDetails *) details
+{
+	if ( !_details )
+		_details = calloc( 1, sizeof(*_details) );
+	return _details;
+}
+
 - (id) initWithPath: (NSString *) path
 {
     self = [super init];
@@ -156,7 +169,7 @@ typedef struct {
     
     _type = FileFolderItem;
     
-    _fileURL = [url retain];
+    [self details]->url = [url retain];
     
     if ( [url isDirectory] )
         _childs = [[NSMutableArray alloc] init];
@@ -200,12 +213,14 @@ typedef struct {
 
 - (id) delegate
 {
-	return [self root]->_delegate;
+	FSItemDetails *details = [self root]->_details;
+	return details ? details->delegate : nil;
 }
 
 - (void) setDelegate: (id) delegate
 {
-	_delegate = delegate; //no retain
+	if ( delegate || _details )
+		[self details]->delegate = delegate;
 }
 
 - (void) dealloc
@@ -216,12 +231,16 @@ typedef struct {
 		[_childs release];
 	}
 	
-    [_fileURL release];
-	[_icons release];
+	if ( _details )
+	{
+		[_details->url release];
+		[_details->icons release];
+		free( _details );
+	}
 	[_scanName release];
 	[_kindName release];
     
-    //_parent and _delegate no release!
+    // Parent and delegate are not retained.
 	
     [super dealloc];
 }
@@ -241,21 +260,23 @@ typedef struct {
 	if ( [self isSpecialItem] )
 		return [[self root] fileURL];
 
-	if ( _fileURL == nil && _hasScanInfo )
+	FSItemDetails *details = [self details];
+	if ( details->url == nil && _hasScanInfo )
 	{
 		// Only the few items a user actually touches ever get here.
-		_fileURL = [[[_parent fileURL] URLByAppendingPathComponent: _scanName isDirectory: _scanIsFolder] retain];
+		details->url = [[[_parent fileURL] URLByAppendingPathComponent: _scanName isDirectory: _scanIsFolder] retain];
 	}
-	return _fileURL;
+	return details->url;
 }
 
 - (void) setFileURL: (NSURL*) url
 {
 	NSAssert( ![self isSpecialItem], @"free and other space items don't habe a NTFileDesc object");
 	
+	FSItemDetails *details = [self details];
 	[url retain];
-	[_fileURL release];
-	_fileURL = url;
+	[details->url release];
+	details->url = url;
 
 	// moved to the trash, where the name may have changed
 	if ( _hasScanInfo )
@@ -360,11 +381,12 @@ typedef struct {
 	if ( [self isSpecialItem] )
 		return nil;
 	
-	if ( _icons == nil )
-		_icons = [[NSMutableDictionary alloc] init];
+	FSItemDetails *details = [self details];
+	if ( details->icons == nil )
+		details->icons = [[NSMutableDictionary alloc] init];
 	
 	NSNumber *key = [NSNumber numberWithUnsignedInt: iconSize];
-	NSImage *icon = [_icons objectForKey: key];
+	NSImage *icon = [details->icons objectForKey: key];
 	if ( icon == nil )
 	{
         icon = [[NSWorkspace sharedWorkspace] iconForFile:[[self fileURL] path]];
@@ -373,7 +395,7 @@ typedef struct {
         if ( icon == nil )
 			icon = (id) [NSNull null];
 		
-		[_icons setObject: icon forKey: key];
+		[details->icons setObject: icon forKey: key];
 	}
 	
 	return (icon == (id)[NSNull null]) ? nil : icon;
@@ -600,7 +622,8 @@ typedef struct {
 
 - (void) purgeResourceCachesRecursive
 {
-    [_fileURL purgeResourceValueCache];
+    if ( _details )
+        [_details->url purgeResourceValueCache];
 
     if ( _childs == nil )
         return;
@@ -1092,9 +1115,9 @@ typedef struct {
     
     //_hash = 0;	//will be generated on demand (see FSItem.hash)
 	
-    _fileURL = [url retain];
+    [self details]->url = [url retain];
 	
-	BOOL isFolder = [_fileURL isDirectory];
+	BOOL isFolder = [url isDirectory];
 
 	if ( !isFolder )
 	{
@@ -1121,7 +1144,7 @@ typedef struct {
 {
 	_parent = parent; //weak reference (parents owns us)
 	
-	_delegate = nil; //we use our parent's delegate
+	[self setDelegate: nil]; //we use our parent's delegate
 	
 	//_hash = 0; //our hash is now invalid as it depends on the path
 }
@@ -1561,8 +1584,9 @@ static int BulkScannerThreadCount( NSURL *url )
 	if ( _childs == nil )
 		_childs = [[NSMutableArray alloc] initWithCapacity: node->childCount];
 
-	for ( DIXScanNode *childNode = node->first; childNode != NULL; childNode = childNode->next )
+	while ( node->first != NULL )
 	{
+		DIXScanNode *childNode = node->first;
 		FSItem *child = [[FSItem alloc] initWithScanNode: childNode
 												  parent: self
 												   cache: cache
@@ -1572,6 +1596,7 @@ static int BulkScannerThreadCount( NSURL *url )
 
 		if ( childNode->first != NULL )
 			[child adoptChildrenOfScanNode: childNode cache: cache usePhysicalSize: usePhysicalSize];
+		DIXScanDiscardFirstChild( node );
 	}
 }
 
@@ -1598,7 +1623,7 @@ static int BulkScannerThreadCount( NSURL *url )
 	for ( const unsigned char *p = (const unsigned char*)node->name; *p; ++p )
 		hash = hash * 31 + *p;
 	ScanName *slot = &cache->names[hash % ScanNameSlots];
-	if ( slot->bytes && strcmp( slot->bytes, node->name ) == 0 )
+	if ( slot->string && strcmp( slot->bytes, node->name ) == 0 )
 		_scanName = [slot->string retain];
 	else
 	{
@@ -1608,7 +1633,13 @@ static int BulkScannerThreadCount( NSURL *url )
 									length: strlen( node->name )] copy];
 		if ( _scanName == nil )
 			_scanName = [[NSString alloc] initWithCString: node->name encoding: NSMacOSRomanStringEncoding];
-		*slot = (ScanName){ node->name, _scanName };
+		// Copy short names. The page containing node may be unmapped next.
+		size_t length = strlen( node->name );
+		if ( length < sizeof(slot->bytes) )
+		{
+			memcpy( slot->bytes, node->name, length + 1 );
+			slot->string = _scanName;
+		}
 	}
 
 	// One kind name per file type, no matter how many files have that type.
