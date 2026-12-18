@@ -8,9 +8,26 @@
 #include <time.h>
 #include <sys/stat.h>
 
-static NSString *PathString(const char *path)
+NSString *DIXPathString(const char *path)
 {
-    return [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)];
+    return [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)]
+        ?: [[[NSString alloc] initWithCString:path encoding:NSMacOSRomanStringEncoding] autorelease]
+        ?: @"(unreadable name)";
+}
+
+// File names keep the form they were saved in, so an accented letter can be one
+// character or two. Compare both sides composed. Plain ASCII needs none of that.
+static bool HasSuffix(const char *name, size_t length, const char *suffix, size_t suffixLength)
+{
+    bool plain = true;
+    for (const char *p = suffix; *p; ++p) plain = plain && !(*p & 0x80);
+    if (plain)
+        return length >= suffixLength && !strcasecmp(name + length - suffixLength, suffix);
+    @autoreleasepool {
+        const char *composed = DIXPathString(name).precomposedStringWithCanonicalMapping.UTF8String;
+        size_t composedLength = strlen(composed);
+        return composedLength >= suffixLength && !strcasecmp(composed + composedLength - suffixLength, suffix);
+    }
 }
 
 NSDictionary *DIXDiskOverview(void)
@@ -21,7 +38,7 @@ NSDictionary *DIXDiskOverview(void)
     for (int i = 0; i < count; ++i) {
         struct statfs *volume = &mounts[i];
         if (!(volume->f_flags & MNT_LOCAL)) continue;
-        NSString *path = PathString(volume->f_mntonname);
+        NSString *path = DIXPathString(volume->f_mntonname);
         if (![path isEqual:@"/"] && ![path isEqual:@"/System/Volumes/Data"]
             && ![path hasPrefix:@"/Volumes/"]) continue;
         [volumes addObject:@{
@@ -103,7 +120,7 @@ static NSArray *TakeResults(Ranking *list)
     NSMutableArray *items = [NSMutableArray arrayWithCapacity:list->count];
     for (unsigned i = 0; i < list->count; ++i) {
         Hit hit = list->hits[i];
-        [items addObject:@{@"path": PathString(hit.path), @"type": hit.folder ? @"directory" : @"file",
+        [items addObject:@{@"path": DIXPathString(hit.path), @"type": hit.folder ? @"directory" : @"file",
                            @"allocated_bytes": @(hit.sizes.allocated), @"logical_bytes": @(hit.sizes.logical)}];
         free(hit.path);
     }
@@ -114,7 +131,7 @@ static void RecordError(Query *q, int code)
 {
     ++q->errors;
     if (q->errors <= 3)
-        [q->examples addObject:@{@"path": PathString(q->path), @"error": @(strerror(code))}];
+        [q->examples addObject:@{@"path": DIXPathString(q->path), @"error": @(strerror(code))}];
 }
 
 static bool ShouldStop(Query *q)
@@ -197,8 +214,7 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
                 }
                 ++q->fileCount;
                 if (q->index) {
-                    if (!q->suffix || (nameLength >= q->suffixLength &&
-                        !strcasecmp(entry.name + nameLength - q->suffixLength, q->suffix)))
+                    if (!q->suffix || HasSuffix(entry.name, nameLength, q->suffix, q->suffixLength))
                         DIXDuplicatesAdd(q->index, q->path, entry.inode, sizes.logical, entry.hardlinkInode != 0);
                     q->path[length] = 0;
                     continue;
@@ -220,7 +236,7 @@ static Sizes Walk(Query *q, int fd, size_t length, unsigned depth)
                 if (q->snapshot.count >= 8192 || q->snapshotBytes > (1 << 20))
                     q->overflow = true;
                 else
-                    q->snapshot[PathString(entry.name)] = @(sizes.allocated);
+                    q->snapshot[DIXPathString(entry.name)] = @(sizes.allocated);
             }
             if (!q->index && depth == 0) Rank(q, &q->children, sizes, folder);
             total.allocated += sizes.allocated;
@@ -274,7 +290,7 @@ NSDictionary *DIXDiskQuery(NSString *path, unsigned limit, BOOL logical, unsigne
         return nil;
     }
     if (suffix) {
-        q.suffix = suffix.fileSystemRepresentation;
+        q.suffix = suffix.precomposedStringWithCanonicalMapping.UTF8String;
         q.suffixLength = strlen(q.suffix);
     }
     size_t length = strlcpy(q.path, root, sizeof(q.path));

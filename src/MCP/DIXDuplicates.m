@@ -150,7 +150,7 @@ typedef struct { Candidate *first; size_t copies; uint64_t savings; } Group;
 
 static NSString *FilePath(Candidate *c)
 {
-    return [NSFileManager.defaultManager stringWithFileSystemRepresentation:c->path length:strlen(c->path)];
+    return DIXPathString(c->path);
 }
 
 NSDictionary *DIXDuplicatesFinish(DIXDuplicates *scan, int root, size_t prefix, unsigned limit,

@@ -64,13 +64,13 @@ Requires macOS 13 (Ventura) or later.
 
 ## Read-only MCP server
 
-[Build the app and connect your client](BUILD.md#local-mcp-build) using the
-Model Context Protocol over stdio. The same executable opens the GUI when
-launched normally. With the build installed in Applications, use this command
-and pass `--mcp` as a separate argument in the client configuration.
+[Connect your client](BUILD.md#connect-an-mcp-client) using the
+Model Context Protocol over stdio. The server is a small program of its own
+inside the app. With the app installed in Applications, use this command in
+the client configuration. It takes no arguments.
 
 ```sh
-"/Applications/Disk Inventory Z.app/Contents/MacOS/Disk Inventory Z" --mcp
+"/Applications/Disk Inventory Z.app/Contents/Helpers/disk-inventory-z-mcp"
 ```
 
 ### Find the largest items in your caches
@@ -199,8 +199,9 @@ check their status. The server returns paths, sizes, counts, Git refs,
 commit IDs and errors to the client, which may send them to a model.
 It returns no file contents or duplicate digests. There is no network
 listener, persistent index or cleanup action.
-Connect only trusted clients. The server runs with the launching user's
-macOS access and accepts any accessible directory. It tells macOS to
+Connect only trusted clients. The server is separate from the app and does
+not use the app's Full Disk Access. It sees what the client that started it
+may see, and accepts any accessible directory. It tells macOS to
 leave cloud-only items online. If a folder cannot be enumerated, check
 the reported errors and partial results. Protected folders may be
 skipped. The GUI checks for access before scanning protected locations

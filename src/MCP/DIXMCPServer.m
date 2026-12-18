@@ -1,7 +1,9 @@
 // Local, read-only MCP over stdio. SPDX-License-Identifier: GPL-3.0-or-later
 #import "DIXMCPServer.h"
 #import "DIXDiskUsage.h"
+#include <poll.h>
 #include <sys/resource.h>
+#include <unistd.h>
 
 static NSString *const ModernVersion = @"2026-07-28";
 
@@ -279,6 +281,26 @@ static void HandleMCPRequest(NSDictionary *request, dispatch_queue_t queue, NSMu
     }
 }
 
+// The client closed its end of stdin. Let it collect answers it is still waiting
+// for (a one-shot pipe does), but never keep working for a client that is gone.
+static void FinishRequests(dispatch_queue_t queue, NSMutableDictionary *pending)
+{
+    enum { GraceSeconds = 60, StopSeconds = 2 };
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(queue, ^{ dispatch_semaphore_signal(done); });
+    for (int i = 0; i < GraceSeconds * 10; ++i) {
+        if (!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC))) return;
+        // Darwin reports the hangup only when asked about writing.
+        struct pollfd output = {STDOUT_FILENO, POLLOUT, 0};
+        if (poll(&output, 1, 0) > 0 && (output.revents & (POLLHUP | POLLERR))) break;
+    }
+    @synchronized (pending) {
+        for (NSProgress *progress in pending.allValues) [progress cancel];
+    }
+    // Exiting ends a scan stuck in a blocking file system call.
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, StopSeconds * NSEC_PER_SEC));
+}
+
 int DIXRunMCPServer(void)
 {
     // A client may allow cloud downloads. Scanning for local disk usage
@@ -305,8 +327,9 @@ int DIXRunMCPServer(void)
             if (request) HandleMCPRequest(request, queue, pending);
             else Fail(nil, -32700, @"Parse error");
         }
-        dispatch_sync(queue, ^{});
-        dispatch_release(queue);
+        FinishRequests(queue, pending);
+        fflush(stdout);
+        _exit(0); // a cancelled scan may still be using the queue
     }
     return 0;
 }

@@ -32,7 +32,8 @@ xcodebuild -project "Disk Inventory Z.xcodeproj" -scheme "Disk Inventory Z" \
   CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= COMPILER_INDEX_STORE_ENABLE=NO build
 app="$derived/Build/Products/Release/Disk Inventory Z.app"
 codesign --verify --deep --strict "$app"
-python3 tests/test_mcp.py "$app/Contents/MacOS/Disk Inventory Z" -v
+mcp="$app/Contents/Helpers/disk-inventory-z-mcp"
+python3 tests/test_mcp.py "$mcp" -v
 tests/build-model-scan.sh "$derived" "$PWD/build/model-scan"
 build/model-scan "$PWD/src" --check
 ```
@@ -63,16 +64,17 @@ separately and does not use this worker setting.
 
 ### Connect an MCP client
 
-The executable in the app bundle is the stdio server. Set the command to
-its absolute path and pass `--mcp` as a separate argument. For a build
-installed in Applications, clients that use `mcpServers` accept this entry.
+The stdio server is the `disk-inventory-z-mcp` helper in the app bundle, built
+by a target of its own. It is not a mode of the app on purpose: any program
+that could start the app and read its output would borrow the app's Full Disk
+Access. The helper has its own signing identifier and no grants. Set the
+command to its absolute path. Clients that use `mcpServers` accept this entry.
 
 ```json
 {
   "mcpServers": {
     "disk_inventory": {
-      "command": "/Applications/Disk Inventory Z.app/Contents/MacOS/Disk Inventory Z",
-      "args": ["--mcp"]
+      "command": "/Applications/Disk Inventory Z.app/Contents/Helpers/disk-inventory-z-mcp"
     }
   }
 }
@@ -83,7 +85,7 @@ lists the tools and scans the system utilities folder. Each line is a
 separate message.
 
 ```sh
-"$app/Contents/MacOS/Disk Inventory Z" --mcp <<'EOF'
+"$mcp" <<'EOF'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
@@ -97,7 +99,7 @@ EOF
 against a local folder to get a JSON result over stdio.
 
 ```sh
-"$app/Contents/MacOS/Disk Inventory Z" --mcp <<'EOF'
+"$mcp" <<'EOF'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"disk_duplicates","arguments":{"path":"~/Downloads","limit":5,"min_bytes":1048576,"timeout_seconds":45}}}
@@ -194,6 +196,7 @@ The Xcode target builds its sources and resources from `src/`.
 | Path                 | Contents                                                        |
 | -------------------- | --------------------------------------------------------------- |
 | `src/Source/`        | Application Objective-C sources                                 |
+| `src/MCP/`           | The read-only MCP server, built as a separate helper            |
 | `src/Resources/`     | Images, toolbar definition, and other bundled assets            |
 | `src/Vendor/`        | Third-party / derived code (OmniAppKit shims, CocoaTech helpers)|
 | `src/TreeMapView/`   | The folded-in treemap rendering sources                         |

@@ -10,6 +10,10 @@ NSDictionary *DIXDiskQuery(NSString *path, unsigned limit, BOOL logical, unsigne
                            uint64_t minimum, uint64_t maximum, NSString *suffix,
                            NSProgress *progress, NSString **error);
 
+// Never nil. Names that are not valid UTF-8 (network shares) fall back to Mac Roman,
+// as in the app's own model.
+NSString *DIXPathString(const char *path);
+
 NSString *DIXDirectoryPath(NSString *path, NSString **error);
 NSDictionary *DIXGrowth(NSString *path, NSString *baseline, unsigned limit, unsigned seconds,
                         NSProgress *progress, NSString **error);

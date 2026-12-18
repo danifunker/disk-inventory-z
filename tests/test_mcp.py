@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 APP = Path(sys.argv.pop(1)).absolute()
@@ -27,7 +28,7 @@ def duplicates(rid, **args):
 
 
 def run(*messages):
-    process = subprocess.run([APP, "--mcp"], input="\n".join(messages) + "\n",
+    process = subprocess.run([APP], input="\n".join(messages) + "\n",
                              capture_output=True, text=True, timeout=45, check=True)
     replies = {}
     for line in process.stdout.splitlines():
@@ -101,7 +102,7 @@ class DiskUsageTests(unittest.TestCase):
         (folder / "old").write_bytes(b"b" * 4096)
         removed = self.root / "gone"
         removed.write_bytes(b"x" * 8192)
-        with subprocess.Popen([APP, "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        with subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True) as server:
             def growth(**args):
                 server.stdin.write(request("tools/call", 1, name="disk_growth",
@@ -130,7 +131,7 @@ class DiskUsageTests(unittest.TestCase):
     def test_growth_rejects_replaced_root_and_incomplete_walk(self):
         child = self.root / "dir"
         child.mkdir()
-        with subprocess.Popen([APP, "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        with subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True) as server:
             def scan(path, **args):
                 server.stdin.write(request("tools/call", 1, name="disk_growth",
@@ -445,6 +446,32 @@ class DiskUsageTests(unittest.TestCase):
         self.assertEqual(d["potential_savings_bytes"], len(data))
         for i in range(2, 7):
             self.assertTrue(replies[i]["result"]["isError"])
+
+    def test_accented_suffix_matches_composed_and_decomposed_names(self):
+        data = os.urandom(65536)
+        composed, decomposed = "caf\u00e9.mp4", "cafe\u0301.mp4"
+        (self.root / ("one " + composed)).write_bytes(data)
+        (self.root / ("two " + decomposed)).write_bytes(data)
+        (self.root / "cafe.mp4").write_bytes(data)
+        for suffix in (composed, decomposed):
+            d = result(run(duplicates(1, path=self.path, min_bytes=1, suffix=suffix))[1])
+            self.assertEqual(d["hashed_files"], 2)
+            self.assertEqual(d["duplicate_groups"], 1)
+
+    def test_stops_when_the_client_is_gone(self):
+        # One long scan: clones cost no space, but each is read in full.
+        first = self.root / "0"
+        first.write_bytes(os.urandom(2**20) * 256)
+        for i in range(1, 300):
+            subprocess.run(["/bin/cp", "-c", first, self.root / str(i)], check=True)
+        server = subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdin.write(duplicates(1, path=self.path, timeout_seconds=7200) + "\n")
+        server.stdin.close()
+        server.stdout.close()
+        start = time.monotonic()
+        server.wait(timeout=60)
+        self.assertLess(time.monotonic() - start, 3)
 
     def test_duplicate_sparse_and_partial(self):
         for name in ("left", "right"):

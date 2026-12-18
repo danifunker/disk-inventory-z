@@ -93,9 +93,33 @@
 		FCCFB382097FA4C1009EA2B6 /* VolumesPanel.nib in Resources */ = {isa = PBXBuildFile; fileRef = FCCFB36E097FA4C1009EA2B6 /* VolumesPanel.nib */; };
 		FCD5DAFE09CDD4260051C1CF /* MainWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = FCD5DAFC09CDD4260051C1CF /* MainWindow.m */; };
 		FCFB17B621B876A400E3F8C4 /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FCFB17B521B876A400E3F8C4 /* Images.xcassets */; };
+		D15C0A012F00000000000101 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = D15C0A012F00000000000102 /* main.m */; };
+		D15C0A012F00000000000103 /* DIXBulkScanner.m in Sources */ = {isa = PBXBuildFile; fileRef = DE5C0A012F00000000000001 /* DIXBulkScanner.m */; };
+		D15C0A012F00000000000104 /* disk-inventory-z-mcp in Copy MCP Helper */ = {isa = PBXBuildFile; fileRef = D15C0A012F00000000000105 /* disk-inventory-z-mcp */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		D15C0A012F00000000000106 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2A37F4A9FDCFA73011CA2CEA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D15C0A012F00000000000107;
+			remoteInfo = "disk-inventory-z-mcp";
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXCopyFilesBuildPhase section */
+		D15C0A012F00000000000108 /* Copy MCP Helper */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				D15C0A012F00000000000104 /* disk-inventory-z-mcp in Copy MCP Helper */,
+			);
+			name = "Copy MCP Helper";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FCED9ED9106ABB4D00667E44 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 12;
@@ -255,14 +279,14 @@
 		FCCFB2FC097FA42B009EA2B6 /* MainWindowController.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = src/Source/MainWindowController.h; sourceTree = "<group>"; };
 		FCCFB2FD097FA42B009EA2B6 /* FSItem.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = src/Source/FSItem.h; sourceTree = "<group>"; };
 		DE5C0A012F00000000000001 /* DIXBulkScanner.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXBulkScanner.m; sourceTree = "<group>"; };
-		D15C0A012F00000000000051 /* DIXMCPServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXMCPServer.m; sourceTree = "<group>"; };
-		D15C0A012F00000000000031 /* DIXDiskUsage.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXDiskUsage.m; sourceTree = "<group>"; };
-		D15C0A012F00000000000071 /* DIXDuplicates.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXDuplicates.m; sourceTree = "<group>"; };
-		D15C0A012F00000000000081 /* DIXWorktrees.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/Source/DIXWorktrees.m; sourceTree = "<group>"; };
+		D15C0A012F00000000000051 /* DIXMCPServer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/MCP/DIXMCPServer.m; sourceTree = "<group>"; };
+		D15C0A012F00000000000031 /* DIXDiskUsage.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/MCP/DIXDiskUsage.m; sourceTree = "<group>"; };
+		D15C0A012F00000000000071 /* DIXDuplicates.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/MCP/DIXDuplicates.m; sourceTree = "<group>"; };
+		D15C0A012F00000000000081 /* DIXWorktrees.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/MCP/DIXWorktrees.m; sourceTree = "<group>"; };
 		DE5C0A012F00000000000002 /* DIXBulkScanner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXBulkScanner.h; sourceTree = "<group>"; };
-		D15C0A012F00000000000042 /* DIXMCPServer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXMCPServer.h; sourceTree = "<group>"; };
-		D15C0A012F00000000000022 /* DIXDiskUsage.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXDiskUsage.h; sourceTree = "<group>"; };
-		D15C0A012F00000000000072 /* DIXDuplicates.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXDuplicates.h; sourceTree = "<group>"; };
+		D15C0A012F00000000000042 /* DIXMCPServer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/MCP/DIXMCPServer.h; sourceTree = "<group>"; };
+		D15C0A012F00000000000022 /* DIXDiskUsage.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/MCP/DIXDiskUsage.h; sourceTree = "<group>"; };
+		D15C0A012F00000000000072 /* DIXDuplicates.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/MCP/DIXDuplicates.h; sourceTree = "<group>"; };
 		D15C0A012F00000000000012 /* DIXBulkReader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/Source/DIXBulkReader.h; sourceTree = "<group>"; };
 		FCCFB2FE097FA42B009EA2B6 /* FSItem.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = src/Source/FSItem.m; sourceTree = "<group>"; };
 		FCCFB2FF097FA42B009EA2B6 /* FileTypeColors.m */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.objc; path = src/Source/FileTypeColors.m; sourceTree = "<group>"; };
@@ -287,6 +311,8 @@
 		FCD71DB60984141E00590D16 /* known bugs.txt */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = text; name = "known bugs.txt"; path = "docs/known bugs.txt"; sourceTree = "<group>"; };
 		FCD71DB70984141E00590D16 /* release notes.txt */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = text; name = "release notes.txt"; path = "docs/release notes.txt"; sourceTree = "<group>"; };
 		FCFB17B521B876A400E3F8C4 /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = "src/Images.xcassets"; sourceTree = "<group>"; };
+		D15C0A012F00000000000102 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = src/MCP/main.m; sourceTree = "<group>"; };
+		D15C0A012F00000000000105 /* disk-inventory-z-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "disk-inventory-z-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -299,6 +325,13 @@
 				FC2B2BBC277E472F0040ED6C /* AppKit.framework in Frameworks */,
 				E7C86F9EB6E86FDD4DC84467 /* DiskArbitration.framework in Frameworks */,
 				D1A2B3C4D5E6F70819203140 /* UniformTypeIdentifiers.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D15C0A012F00000000000109 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -326,6 +359,7 @@
 			isa = PBXGroup;
 			children = (
 				8D15AC370486D014006FF6A4 /* Disk Inventory Z.app */,
+				D15C0A012F00000000000105 /* disk-inventory-z-mcp */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -333,6 +367,7 @@
 		2A37F4AAFDCFA73011CA2CEA = {
 			isa = PBXGroup;
 			children = (
+				D15C0A012F0000000000010A /* MCP Helper */,
 				FCB5709822CD2DE60014B794 /* BuildRelease.sh */,
 				FC2DB78221AF4E1100F24C1E /* Disk Inventory Z.entitlements */,
 				FCD71DB4098413FF00590D16 /* Documentation */,
@@ -591,15 +626,8 @@
 				FCCFB2FC097FA42B009EA2B6 /* MainWindowController.h */,
 				FCCFB2FD097FA42B009EA2B6 /* FSItem.h */,
 				DE5C0A012F00000000000002 /* DIXBulkScanner.h */,
-				D15C0A012F00000000000042 /* DIXMCPServer.h */,
-				D15C0A012F00000000000022 /* DIXDiskUsage.h */,
-				D15C0A012F00000000000072 /* DIXDuplicates.h */,
 				D15C0A012F00000000000012 /* DIXBulkReader.h */,
 				DE5C0A012F00000000000001 /* DIXBulkScanner.m */,
-				D15C0A012F00000000000051 /* DIXMCPServer.m */,
-				D15C0A012F00000000000031 /* DIXDiskUsage.m */,
-				D15C0A012F00000000000071 /* DIXDuplicates.m */,
-				D15C0A012F00000000000081 /* DIXWorktrees.m */,
 				FCCFB2FE097FA42B009EA2B6 /* FSItem.m */,
 				FCCFB2FF097FA42B009EA2B6 /* FileTypeColors.m */,
 				FCCFB300097FA42B009EA2B6 /* FileTypeColors.h */,
@@ -654,6 +682,21 @@
 			name = "Project References";
 			sourceTree = "<group>";
 		};
+		D15C0A012F0000000000010A /* MCP Helper */ = {
+			isa = PBXGroup;
+			children = (
+				D15C0A012F00000000000102 /* main.m */,
+				D15C0A012F00000000000051 /* DIXMCPServer.m */,
+				D15C0A012F00000000000031 /* DIXDiskUsage.m */,
+				D15C0A012F00000000000071 /* DIXDuplicates.m */,
+				D15C0A012F00000000000081 /* DIXWorktrees.m */,
+				D15C0A012F00000000000042 /* DIXMCPServer.h */,
+				D15C0A012F00000000000022 /* DIXDiskUsage.h */,
+				D15C0A012F00000000000072 /* DIXDuplicates.h */,
+			);
+			name = "MCP Helper";
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -665,17 +708,35 @@
 				8D15AC300486D014006FF6A4 /* Sources */,
 				8D15AC330486D014006FF6A4 /* Frameworks */,
 				FCED9ED9106ABB4D00667E44 /* CopyFiles */,
+				D15C0A012F00000000000108 /* Copy MCP Helper */,
 				FC4C4C740980221D004CCA22 /* ShellScript */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D15C0A012F0000000000010B /* PBXTargetDependency */,
 			);
 			name = "Disk Inventory Z";
 			productInstallPath = "$(HOME)/Applications";
 			productName = "Disk Inventory Z";
 			productReference = 8D15AC370486D014006FF6A4 /* Disk Inventory Z.app */;
 			productType = "com.apple.product-type.application";
+		};
+		D15C0A012F00000000000107 /* disk-inventory-z-mcp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D15C0A012F0000000000010C /* Build configuration list for PBXNativeTarget "disk-inventory-z-mcp" */;
+			buildPhases = (
+				D15C0A012F0000000000010D /* Sources */,
+				D15C0A012F00000000000109 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "disk-inventory-z-mcp";
+			productName = "disk-inventory-z-mcp";
+			productReference = D15C0A012F00000000000105 /* disk-inventory-z-mcp */;
+			productType = "com.apple.product-type.tool";
 		};
 /* End PBXNativeTarget section */
 
@@ -714,6 +775,7 @@
 			projectRoot = "";
 			targets = (
 				8D15AC270486D014006FF6A4 /* Disk Inventory Z */,
+				D15C0A012F00000000000107 /* disk-inventory-z-mcp */,
 			);
 		};
 /* End PBXProject section */
@@ -803,10 +865,6 @@
 				FCCFB324097FA42B009EA2B6 /* MyDocumentController.m in Sources */,
 				FCCFB325097FA42B009EA2B6 /* MainWindowController.m in Sources */,
 				DE5C0A012F00000000000003 /* DIXBulkScanner.m in Sources */,
-				D15C0A012F00000000000053 /* DIXMCPServer.m in Sources */,
-				D15C0A012F00000000000033 /* DIXDiskUsage.m in Sources */,
-				D15C0A012F00000000000073 /* DIXDuplicates.m in Sources */,
-				D15C0A012F00000000000083 /* DIXWorktrees.m in Sources */,
 				FCCFB326097FA42B009EA2B6 /* FSItem.m in Sources */,
 				FCCFB327097FA42B009EA2B6 /* FileTypeColors.m in Sources */,
 				FCCFB328097FA42B009EA2B6 /* FileSystemDoc.m in Sources */,
@@ -833,7 +891,28 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D15C0A012F0000000000010D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D15C0A012F00000000000101 /* main.m in Sources */,
+				D15C0A012F00000000000103 /* DIXBulkScanner.m in Sources */,
+				D15C0A012F00000000000053 /* DIXMCPServer.m in Sources */,
+				D15C0A012F00000000000033 /* DIXDiskUsage.m in Sources */,
+				D15C0A012F00000000000073 /* DIXDuplicates.m in Sources */,
+				D15C0A012F00000000000083 /* DIXWorktrees.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D15C0A012F0000000000010B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D15C0A012F00000000000107 /* disk-inventory-z-mcp */;
+			targetProxy = D15C0A012F00000000000106 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		FC4C4ABF09802035004CCA22 /* Help */ = {
@@ -1062,6 +1141,68 @@
 			};
 			name = Release;
 		};
+		D15C0A012F0000000000010E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 2.2.3;
+				DEVELOPMENT_TEAM = Q4F2GZ34R5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				GCC_PREFIX_HEADER = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/src/Source",
+					"$(inherited)",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 2.2.3;
+				OTHER_LDFLAGS = (
+					"-framework",
+					Foundation,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.danifunker.disk-inventory-z.mcp";
+				PRODUCT_NAME = "disk-inventory-z-mcp";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		D15C0A012F0000000000010F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 2.2.3;
+				DEVELOPMENT_TEAM = Q4F2GZ34R5;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_PREFIX_HEADER = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/src/Source",
+					"$(inherited)",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 2.2.3;
+				OTHER_LDFLAGS = (
+					"-framework",
+					Foundation,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "io.github.danifunker.disk-inventory-z.mcp";
+				PRODUCT_NAME = "disk-inventory-z-mcp";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1079,6 +1220,15 @@
 			buildConfigurations = (
 				C05733CC08A9546B00998B17 /* Debug */,
 				C05733CD08A9546B00998B17 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D15C0A012F0000000000010C /* Build configuration list for PBXNativeTarget "disk-inventory-z-mcp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D15C0A012F0000000000010E /* Debug */,
+				D15C0A012F0000000000010F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
